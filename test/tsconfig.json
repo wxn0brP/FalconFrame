@@ -1,0 +1,17 @@
+{
+	"compilerOptions": {
+		"module": "ES2022",
+		"target": "ES2022",
+		"moduleResolution": "bundler",
+		"esModuleInterop": true,
+		"skipLibCheck": true,
+		"noEmit": true,
+		"strict": false,
+		"types": [
+			"@types/bun"
+		]
+	},
+	"include": [
+		"."
+	]
+}
