@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import path from "path";
 import { URL } from "url";
 import FalconFrame from ".";
 import { getContentType, getRawBody } from "./body-utils";
@@ -9,6 +10,28 @@ import { extractParams, getMiddlewares, matchMiddleware } from "./middleware";
 import { FFResponse } from "./res";
 import { FFRequest } from "./types";
 import { validate } from "./valid";
+
+function hasControlCharacters(value: string) {
+	for (const char of value) {
+		const code = char.codePointAt(0) as number;
+		if (code < 0x20 || code === 0x7f) return true;
+	}
+	return false;
+}
+
+function decodePath(path: string) {
+	try {
+		return decodeURIComponent(path);
+	} catch {
+		return path.replace(/(?:%[0-9A-Fa-f]{2})+/g, sequence => {
+			try {
+				return decodeURIComponent(sequence);
+			} catch {
+				return sequence;
+			}
+		});
+	}
+}
 
 export function handleRequest(
 	req: FFRequest,
@@ -24,13 +47,19 @@ export function handleRequest(
 
 	const { logger } = FF;
 	try {
-		const [path, params] = (req.url || "").split("?");
-		const normalizedPath = decodeURIComponent(path).replace(/\/{2,}/g, "/");
+		const [urlPath, params] = (req.url || "").split("?");
+		const normalizedTarget = (urlPath || "/")
+			.replaceAll("\\", "/")
+			.replace(/\/{2,}/g, "/");
 		const parsedUrl = new URL(
-			normalizedPath + (params ? `?${params}` : ""),
+			normalizedTarget + (params ? `?${params}` : ""),
 			"http://localhost",
 		);
-		req.path = parsedUrl.pathname || "/";
+		const decodedPath = decodePath(parsedUrl.pathname || "/");
+		if (hasControlCharacters(decodedPath))
+			throw new Error("Invalid control characters in path");
+
+		req.path = path.posix.normalize(decodedPath.replaceAll("\\", "/"));
 		req.query = Object.fromEntries(parsedUrl.searchParams);
 		req.cookies = parseCookies(req.headers.cookie || "");
 	} catch (e) {

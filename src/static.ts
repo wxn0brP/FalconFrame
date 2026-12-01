@@ -25,6 +25,10 @@ function relativeToMount(mount: string, requestPath: string) {
 	return requestPath.slice(mount.length);
 }
 
+function encodePath(path: string) {
+	return path.split("/").map(encodeURIComponent).join("/");
+}
+
 function isAllowedRelative(relative: string, dotfiles: boolean) {
 	const segments = relative.split("/").filter(Boolean);
 
@@ -180,7 +184,7 @@ export function handleStaticFiles(
 					const indexStats = fs.statSync(indexPath);
 					if (indexStats.isFile()) {
 						if (!req.path.endsWith("/")) {
-							res.redirect(req.path + "/");
+							res.redirect(`${encodePath(req.path)}/`);
 							return true;
 						}
 						return serveFile(req, res, indexPath, indexStats);
