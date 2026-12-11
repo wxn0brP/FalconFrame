@@ -162,6 +162,8 @@ export interface StaticServeOptions {
 	etag?: boolean;
 	errorIfDirNotFound?: boolean;
 	notRenderHtml?: boolean;
+	/** Additional roots checked in order after the main directory. Missing roots throw with `errorIfDirNotFound`. */
+	roots?: string[];
 	/** Allow serving dotfiles. `.well-known` is always allowed as the first segment. Defaults to false. */
 	dotfiles?: boolean;
 }
@@ -212,11 +214,14 @@ export interface FFOpts {
 	xRequestId?: "auto" | "disable" | "manual";
 }
 
+/** One layout, or several applied in order from innermost to full document. */
+export type LayoutChain = string | string[];
+
 export type FFVars = {
 	"render data": Record<string, any>;
 	"view engine": string;
 	views: string;
-	layout: string;
+	layout: LayoutChain;
 };
 
 export type CombinedVars<ExtraVars> = ExtraVars & FFVars;

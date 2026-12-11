@@ -109,8 +109,17 @@ export function handleStaticFiles(
 		...opts,
 	};
 
-	if (opts.errorIfDirNotFound && !fs.existsSync(dirPath)) {
-		throw new Error(`Directory ${dirPath} does not exist`);
+	const roots = [
+		dirPath,
+		...(opts.roots || []),
+	].map(root => path.resolve(root));
+
+	if (opts.errorIfDirNotFound) {
+		for (const root of roots) {
+			if (!fs.existsSync(root)) {
+				throw new Error(`Directory ${root} does not exist`);
+			}
+		}
 	}
 
 	const serveFile = (
@@ -118,6 +127,7 @@ export function handleStaticFiles(
 		res: FFResponse,
 		filePath: string,
 		stats: fs.Stats,
+		root: string,
 	) => {
 		if (opts.render) {
 			const defaultRenderer = res.FF.getVar("view engine") as string;
@@ -129,7 +139,7 @@ export function handleStaticFiles(
 
 			if (renderStatement) {
 				const relativePath = path
-					.relative(path.resolve(dirPath), filePath)
+					.relative(root, filePath)
 					.replaceAll(path.sep, "/")
 					.replace(/\.html$/, "");
 				res.render(filePath, opts.renderData?.[relativePath] || {}, {
@@ -166,43 +176,52 @@ export function handleStaticFiles(
 		if (relative === null) return next();
 		if (!isAllowedRelative(relative, !!opts.dotfiles)) return next();
 
-		const root = path.resolve(dirPath);
-		const filePath = path.resolve(root, `.${relative === "/" ? "" : relative}`);
-		const rel = path.relative(root, filePath);
-		if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))
-			return next();
+		for (const root of roots) {
+			const filePath = path.resolve(
+				root,
+				`.${relative === "/" ? "" : relative}`,
+			);
+			const rel = path.relative(root, filePath);
+			if (
+				rel === ".." ||
+				rel.startsWith(`..${path.sep}`) ||
+				path.isAbsolute(rel)
+			)
+				continue;
 
-		try {
-			const stats = fs.statSync(filePath);
-			if (stats.isFile()) {
-				return serveFile(req, res, filePath, stats);
-			}
-
-			if (stats.isDirectory()) {
-				const indexPath = path.join(filePath, "index.html");
-				try {
-					const indexStats = fs.statSync(indexPath);
-					if (indexStats.isFile()) {
-						if (!req.path.endsWith("/")) {
-							res.redirect(`${encodePath(req.path)}/`);
-							return true;
-						}
-						return serveFile(req, res, indexPath, indexStats);
-					}
-				} catch (e) {
-					/* index.html not found, do nothing */
+			try {
+				const stats = fs.statSync(filePath);
+				if (stats.isFile()) {
+					return serveFile(req, res, filePath, stats, root);
 				}
-			}
-		} catch (e) {
-			/* file/dir not found, proceed to check for .html */
-		}
 
-		try {
-			const htmlPath = filePath + ".html";
-			const htmlStats = fs.statSync(htmlPath);
-			if (htmlStats.isFile()) return serveFile(req, res, htmlPath, htmlStats);
-		} catch (e) {
-			/* .html file not found, fall through to next() */
+				if (stats.isDirectory()) {
+					const indexPath = path.join(filePath, "index.html");
+					try {
+						const indexStats = fs.statSync(indexPath);
+						if (indexStats.isFile()) {
+							if (!req.path.endsWith("/")) {
+								res.redirect(`${encodePath(req.path)}/`);
+								return true;
+							}
+							return serveFile(req, res, indexPath, indexStats, root);
+						}
+					} catch (e) {
+						/* index.html not found, do nothing */
+					}
+				}
+			} catch (e) {
+				/* file/dir not found, proceed to check for .html */
+			}
+
+			try {
+				const htmlPath = filePath + ".html";
+				const htmlStats = fs.statSync(htmlPath);
+				if (htmlStats.isFile())
+					return serveFile(req, res, htmlPath, htmlStats, root);
+			} catch (e) {
+				/* .html file not found, try next root */
+			}
 		}
 
 		next();

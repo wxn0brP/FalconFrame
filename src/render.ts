@@ -3,8 +3,34 @@ import path from "path";
 import FalconFrame from ".";
 import { CombinedVars } from "./types";
 
+const VIRTUAL_TEMPLATE_PATH = "<virtual>";
+
+function resolveTemplateFile(templatePath: string, fileName: string) {
+	if (
+		path.isAbsolute(fileName) ||
+		fileName.includes("\\") ||
+		fileName.includes("\0") ||
+		fileName.split("/").some(part => part === "..")
+	)
+		return null;
+	return path.join(path.dirname(templatePath), fileName);
+}
+
+export function escapeHtml(value: any) {
+	if (value == null) return "";
+	return String(value)
+		.replaceAll("&", "&amp;")
+		.replaceAll("<", "&lt;")
+		.replaceAll(">", "&gt;")
+		.replaceAll('"', "&quot;")
+		.replaceAll("'", "&#39;");
+}
+
 export interface RenderHTMLOptions {
-	templatePath: string;
+	/** Defaults to `<virtual>` when only `templateContent` is given. Partials then resolve from the working directory. */
+	templatePath?: string;
+	/** Render this string instead of reading the file. */
+	templateContent?: string;
 	data?: Record<string, any>;
 	FF?: FalconFrame<any>;
 	noLayout?: boolean;
@@ -14,24 +40,52 @@ export interface RenderHTMLOptions {
 }
 
 export function renderHTML(options: RenderHTMLOptions) {
+	const templatePath = options.templatePath ?? VIRTUAL_TEMPLATE_PATH;
 	try {
 		let data = options.data || {};
-		const {
-			templatePath,
-			_renderedPaths: renderedPaths = [],
-			FF,
-			noLayout,
-			FFVar,
-		} = options;
+		const { _renderedPaths: renderedPaths = [], FF, noLayout, FFVar } = options;
 
 		const realPath = path.resolve(templatePath);
 		if (renderedPaths.includes(realPath))
 			return `<!-- Circular dependency detected: tried to render ${templatePath} again -->`;
 
-		if (!fs.existsSync(templatePath))
-			return `<!-- Template not found: ${templatePath} -->`;
+		let template: string;
+		if (options.templateContent !== undefined) {
+			template = options.templateContent;
+		} else {
+			if (!fs.existsSync(templatePath))
+				return `<!-- Template not found: ${templatePath} -->`;
+			template = fs.readFileSync(templatePath, "utf8");
+		}
 
-		let template = fs.readFileSync(templatePath, "utf8");
+		// Loading data files, e.g. <!-- data-file site.json -->
+		const fileData: Record<string, any> = {};
+		template = template.replace(
+			/<!--\s*data-file\s+([^\s]+)\s*-->/g,
+			(_, fileName) => {
+				const filePath = resolveTemplateFile(templatePath, fileName);
+				if (!filePath) return "<!-- Invalid data-file path -->";
+				try {
+					const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+					if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+						return "<!-- Invalid data-file -->";
+					Object.assign(fileData, parsed);
+					return "";
+				} catch (error) {
+					return `<!-- Data-file not found: ${fileName} -->`;
+				}
+			},
+		);
+
+		// Inline layouts stack in document order, e.g. <!-- layout base.html -->
+		const inlineLayouts: string[] = [];
+		template = template.replace(
+			/<!--\s*layout\s+([^\s]+)\s*-->/g,
+			(_, layoutPath) => {
+				inlineLayouts.push(layoutPath);
+				return "";
+			},
+		);
 
 		// Loading internal data, e.g. <!-- data { "title": "My title" } -->
 		const templateDataMatch = template.match(/<!--\s*data\s*(\{.*?\})\s*-->/s);
@@ -51,6 +105,7 @@ export function renderHTML(options: RenderHTMLOptions) {
 		const FFData = FFVar?.["render data"] ?? (FF && FF.getVar("render data"));
 		data = {
 			...(FFData || {}),
+			...fileData,
 			...templateData,
 			...data,
 		};
@@ -107,40 +162,52 @@ export function renderHTML(options: RenderHTMLOptions) {
 			},
 		);
 
-		// Layout
-		const FFLayout = FFVar?.layout ?? (FF && FF.getVar("layout"));
-		if (!noLayout && FFLayout) {
+		// The skip decision belongs to the page, not to each layout in the chain
+		const globalLayout = FFVar?.layout ?? (FF && FF.getVar("layout"));
+		const layoutValue = inlineLayouts.length ? inlineLayouts : globalLayout;
+		if (!noLayout && layoutValue) {
+			const layouts = Array.isArray(layoutValue)
+				? layoutValue
+				: [
+						layoutValue,
+					];
 			const hasHtmlStructure = /<\s*html|<\s*body/i.test(template);
 			const forceLayout = /<!--\s*force-layout\s*-->/.test(template);
 			const forceNoLayout = /<!--\s*force-no-layout\s*-->/.test(template);
-
-			template = template.replace(
+			const page = template.replace(
 				/<!--\s*layout\s*-->|<!--\s*force-layout\s*-->|<!--\s*force-no-layout\s*-->/g,
 				"",
 			);
 
-			if (hasHtmlStructure && !forceLayout) return template;
-			if (!hasHtmlStructure && forceNoLayout) return template;
+			if (
+				(hasHtmlStructure && !forceLayout) ||
+				(!hasHtmlStructure && forceNoLayout)
+			)
+				return page;
 
-			return renderHTML({
-				templatePath: FFLayout,
-				data: {
-					...data,
-					body: template,
-				},
-				_renderedPaths: [
-					...renderedPaths,
-					realPath,
-				],
-				noLayout: true,
-				FF,
-				FFVar,
-			});
+			let current = page;
+			for (const layoutPath of layouts) {
+				current = renderHTML({
+					templatePath: layoutPath,
+					data: {
+						...data,
+						body: current,
+					},
+					_renderedPaths: [
+						...renderedPaths,
+						realPath,
+					],
+					noLayout: true,
+					FF,
+					FFVar,
+				});
+			}
+			return current;
 		}
 
 		return template;
 	} catch (error) {
-		return `<-- Template ${options.templatePath} has errors -->`;
+		return `<-- Template ${templatePath} has errors -->`;
 	}
 }
 
@@ -154,10 +221,11 @@ function resolvePath(data: Record<string, any>, key: string) {
 }
 
 export function interpolate(template: string, data: Record<string, any>) {
-	return template.replace(
-		/{{(.*?)}}/g,
-		(_, key) => resolvePath(data, key.trim()) ?? "",
-	);
+	return template
+		.replace(/{{=(.*?)}}/g, (_, key) =>
+			escapeHtml(resolvePath(data, key.trim())),
+		)
+		.replace(/{{(.*?)}}/g, (_, key) => resolvePath(data, key.trim()) ?? "");
 }
 
 function isTruthy(value: any) {

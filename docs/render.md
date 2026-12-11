@@ -6,7 +6,8 @@ The `renderHTML` function is a template rendering engine that processes HTML tem
 
 | Syntax | Description |
 |--------|-------------|
-| `{{ key }}` | Inserts a value, supports dotted paths like `{{ user.name }}` |
+| `{{ key }}` | Inserts a value raw, supports dotted paths like `{{ user.name }}` |
+| `{{= key }}` | Inserts a value with HTML characters escaped |
 | `<!-- if key -->...<!-- /if -->` | Renders the block when the value is truthy |
 | `<!-- unless key -->...<!-- /unless -->` | Renders the block when the value is falsy |
 | `<!-- each list as item -->...<!-- /each -->` | Repeats the block for every array element |
@@ -14,8 +15,23 @@ The `renderHTML` function is a template rendering engine that processes HTML tem
 | `<!-- include name -->` | Renders a partial |
 | `/* include file.css */` | Inserts a raw file |
 | `<!-- data { "key": "value" } -->` | Sets template-local data |
+| `<!-- data-file site.json -->` | Merges a JSON file into template data |
+| `<!-- layout base.html -->` | Sets an inline layout; repeat for a layout chain |
 | `<!-- force-layout -->` | Forces layout application even with HTML structure |
 | `<!-- force-no-layout -->` | Skips the layout even without HTML structure |
+
+## Rendering a string
+
+`renderHTML` can render a template held in memory:
+
+```javascript
+const html = renderHTML({
+    templateContent: "<h1>{{ title }}</h1>",
+    data: { title: "Hello" },
+});
+```
+
+`templatePath` can be omitted. Without it, the engine uses the virtual path `<virtual>`: partials are resolved from the working directory and error messages mention `<virtual>`. Pass `templatePath` as well when partials should be resolved from a specific directory. When both are given, `templateContent` wins over the file on disk.
 
 ## Data
 
@@ -43,9 +59,31 @@ Precedence, highest first:
 
 1. Data passed to the `renderHTML` call.
 2. Data from the `<!-- data {} -->` comment.
-3. Global `render data` set on the FalconFrame instance.
+3. Data from `<!-- data-file -->` directives, in document order.
+4. Global `render data` set on the FalconFrame instance.
 
 Invalid JSON is replaced with `<!-- Invalid template data -->`.
+
+### Data files
+
+`<!-- data-file site.json -->` reads a JSON object relative to the template directory and merges it into the data. Several directives are merged in document order. The file must be an object, not an array.
+
+```html
+<!-- data-file site.json -->
+<!-- data { "page": "about" } -->
+<h1>{{ title }}</h1>
+```
+
+Paths are literal: absolute paths, backslashes, null bytes and `..` segments are rejected. A missing file becomes `<!-- Data-file not found: name -->` and malformed content becomes `<!-- Invalid data-file -->`. For a virtual template the directory is the working directory.
+
+### Escaped values
+
+`{{ key }}` inserts values as they are, which is what layouts need for `{{ body }}`. Use `{{= key }}` for values that may contain HTML. It escapes `&`, `<`, `>`, `"` and `'`.
+
+```html
+<h1>{{= title }}</h1>
+<p>{{ body }}</p>
+```
 
 ## Conditionals
 
@@ -162,13 +200,29 @@ Missing files become `/* File not found: filename */`.
 
 ## Layouts
 
-A layout is applied when the `layout` variable points to a template, either globally or through the render data:
+A layout is applied when the `layout` variable points to a template on the FalconFrame instance:
 
 ```javascript
 app.setVar("layout", "layouts/main.html");
 ```
 
-The layout is rendered with the page content available as `body` and all other data unchanged.
+The variable can also hold an array. Layouts are applied in order, from the innermost wrapper to the full document:
+
+```javascript
+app.setVar("layout", ["layouts/section.html", "layouts/main.html"]);
+```
+
+A template can choose its own layouts with `<!-- layout path -->`. The path is resolved from the working directory, the same way as a global layout path. Repeating the directive builds the same chain as an array:
+
+```html
+<!-- layout layouts/section.html -->
+<!-- layout layouts/main.html -->
+<h2>About Us</h2>
+```
+
+Inline layouts override the global `layout` variable. A bare `<!-- layout -->` stays a no-op marker and does not override anything.
+
+Each layout receives the page content, or the result of the previous layout, as `body`. Data defined by `<!-- data {} -->` inside a layout is local to that layout.
 
 ```html
 <!-- layouts/main.html -->
@@ -193,11 +247,13 @@ The layout is rendered with the page content available as `body` and all other d
 
 The layout receives `title` from the page comment and the rendered page as `body`.
 
-Rules:
+Rules, checked once against the page before any layout is applied:
 
 - A template containing `<html>` or `<body>` is assumed to be complete and skips the layout unless it has `<!-- force-layout -->`.
 - A template without HTML structure still gets the layout unless it has `<!-- force-no-layout -->`.
 - Both marker comments are removed from the output.
+
+Markers inside layout templates are not re-evaluated and stay in the output. The same layout path may appear more than once in the array or in the inline chain, which applies it twice.
 
 ## Errors
 
@@ -207,4 +263,6 @@ Rules:
 | Circular partial | `<!-- Circular dependency detected: ... -->` |
 | Missing raw file | `/* File not found: path */` |
 | Invalid `<!-- data -->` JSON | `<!-- Invalid template data -->` |
+| Missing data file | `<!-- Data-file not found: name -->` |
+| Invalid data file | `<!-- Invalid data-file -->` or `<!-- Invalid data-file path -->` |
 | Any other rendering error | `<-- Template path has errors -->` |
