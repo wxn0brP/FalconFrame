@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [0.9.15](https://github.com/wxn0brP/FalconFrame/compare/v0.9.14...v0.9.15) (2026-12-11)
+
+
+### Features
+
+* blocks & yield ([aada364](https://github.com/wxn0brP/FalconFrame/commit/aada36464c5f9e71a0fee6b61fe409e5adf464fc))
+
 ### [0.9.14](https://github.com/wxn0brP/FalconFrame/compare/v0.9.13...v0.9.14) (2026-12-11)
 
 
