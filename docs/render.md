@@ -13,6 +13,8 @@ The `renderHTML` function is a template rendering engine that processes HTML tem
 | `<!-- each list as item -->...<!-- /each -->` | Repeats the block for every array element |
 | `<!-- range 3 -->...<!-- /range -->` | Repeats the block for `i` from `0` to `2` |
 | `<!-- include name -->` | Renders a partial |
+| `<!-- block name -->...<!-- /block -->` | Defines an HTML snippet for layouts |
+| `<!-- yield name -->` | Inserts a block in a layout |
 | `/* include file.css */` | Inserts a raw file |
 | `<!-- data { "key": "value" } -->` | Sets template-local data |
 | `<!-- data-file site.json -->` | Merges a JSON file into template data |
@@ -177,6 +179,42 @@ const data = { items: [ { label: "One" }, { label: "Two" } ] };
 With `{ username: "JaneDoe" }` in the outer data the partial renders `Welcome, JaneDoe`. With `<!-- include partials/header { "username": "Guest" } -->` and no outer value it renders `Welcome, Guest`.
 
 Rendered paths are tracked, so a partial that includes itself is replaced with `<!-- Circular dependency detected: ... -->` instead of recursing.
+
+## Blocks
+
+`<!-- block name -->...<!-- /block -->` captures markup from a page so a layout can insert it with `<!-- yield name -->`. The definition is removed from the page output.
+
+```html
+<!-- pl.html -->
+<!-- block headers -->
+<tr><th>Nazwa</th><th>E-mail</th></tr>
+<!-- /block -->
+<p>Treść strony</p>
+```
+
+```html
+<!-- en.html -->
+<!-- block headers -->
+<tr><th>Name</th><th>Email</th></tr>
+<!-- /block -->
+<p>Page content</p>
+```
+
+```html
+<!-- layouts/table.html -->
+<table>
+  <!-- yield headers -->
+</table>
+<main>{{ body }}</main>
+```
+
+`pl.html` gets Polish headers, `en.html` gets English ones. The markup stays in the page file, where HTML tools can see it, instead of living in a data variable.
+
+A block is rendered with the page data first, so `{{ }}`, `if`, `each` and `include` work inside it. Layouts are not applied to a block.
+
+Define blocks in the page, outside loops and conditionals: extraction runs before those directives. A block inside a block becomes `<!-- Nested block not supported: name -->`. An unknown yield becomes `<!-- Block not found: name -->`.
+
+A page block overrides a same-named `_blocks` entry from `render data`. Blocks defined in a layout or partial do not override the page's.
 
 ## Raw Files
 

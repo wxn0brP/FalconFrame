@@ -37,6 +37,8 @@ export interface RenderHTMLOptions {
 	FFVar?: CombinedVars<any>;
 	/** don't use, used internally */
 	_renderedPaths?: string[];
+	/** don't use, used internally */
+	_inheritedBlocks?: boolean;
 }
 
 export function renderHTML(options: RenderHTMLOptions) {
@@ -87,6 +89,18 @@ export function renderHTML(options: RenderHTMLOptions) {
 			},
 		);
 
+		// Blocks are HTML snippets for layouts, e.g. <!-- block headers -->
+		const rawBlocks: Record<string, string> = {};
+		template = template.replace(
+			/<!--\s*block\s+([\w-]+)\s*-->([\s\S]*?)<!--\s*\/block\s*-->/g,
+			(match, name, body) => {
+				if (/<!--\s*block\s+/.test(body))
+					return `<!-- Nested block not supported: ${name} -->${match}`;
+				rawBlocks[name] = body;
+				return "";
+			},
+		);
+
 		// Loading internal data, e.g. <!-- data { "title": "My title" } -->
 		const templateDataMatch = template.match(/<!--\s*data\s*(\{.*?\})\s*-->/s);
 		let templateData: Record<string, any> = {};
@@ -108,6 +122,35 @@ export function renderHTML(options: RenderHTMLOptions) {
 			...fileData,
 			...templateData,
 			...data,
+		};
+
+		const renderedBlocks: Record<string, string> = {};
+		for (const [name, body] of Object.entries(rawBlocks)) {
+			renderedBlocks[name] = renderHTML({
+				templateContent: body,
+				templatePath: path.join(path.dirname(realPath), `<block-${name}>`),
+				data,
+				noLayout: true,
+				_inheritedBlocks: options._inheritedBlocks,
+				_renderedPaths: [
+					...renderedPaths,
+					realPath,
+				],
+				FF,
+				FFVar,
+			});
+		}
+		data = {
+			...data,
+			_blocks: options._inheritedBlocks
+				? {
+						...renderedBlocks,
+						...(data._blocks ?? {}),
+					}
+				: {
+						...(data._blocks ?? {}),
+						...renderedBlocks,
+					},
 		};
 
 		// Preliminary loop rendering
@@ -139,6 +182,7 @@ export function renderHTML(options: RenderHTMLOptions) {
 						realPath,
 					],
 					noLayout: true,
+					_inheritedBlocks: options._inheritedBlocks,
 					data: {
 						...data,
 						...includeData,
@@ -161,6 +205,14 @@ export function renderHTML(options: RenderHTMLOptions) {
 				}
 			},
 		);
+
+		// Layouts insert page blocks with <!-- yield name -->
+		template = template.replace(/<!--\s*yield\s+([\w-]+)\s*-->/g, (_, name) => {
+			const block = data._blocks?.[name];
+			return block == null
+				? `<!-- Block not found: ${name} -->`
+				: String(block);
+		});
 
 		// The skip decision belongs to the page, not to each layout in the chain
 		const globalLayout = FFVar?.layout ?? (FF && FF.getVar("layout"));
@@ -198,6 +250,7 @@ export function renderHTML(options: RenderHTMLOptions) {
 						realPath,
 					],
 					noLayout: true,
+					_inheritedBlocks: true,
 					FF,
 					FFVar,
 				});
