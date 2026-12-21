@@ -6,10 +6,15 @@ import { getContentType, getRawBody } from "./body-utils";
 import { createChain } from "./chain";
 import { parseCookies, resolveRequestInfo } from "./helpers";
 import { isEnded, safe404, safe408, safe500 } from "./safe";
-import { extractParams, getMiddlewares, matchMiddleware } from "./middleware";
+import {
+	extractParams,
+	getMiddlewares,
+	matchMiddleware,
+	refreshParams,
+} from "./middleware";
 import { FFResponse } from "./res";
 import { FFRequest } from "./types";
-import { validate } from "./valid";
+import { coerceBySchema, validate, validateData } from "./valid";
 
 function hasControlCharacters(value: string) {
 	for (const char of value) {
@@ -82,6 +87,14 @@ export function handleRequest(
 			regexRules,
 			isBodyParsed: req.isBodyParsed,
 		});
+	req.validQuery = (schema, regexRules, opts = {}) => {
+		if (opts.coerce !== false) coerceBySchema(schema, req.query);
+		return validateData(schema, req.query, regexRules);
+	};
+	req.validParams = (schema, regexRules, opts = {}) => {
+		if (opts.coerce !== false) coerceBySchema(schema, req.params);
+		return validateData(schema, req.params, regexRules);
+	};
 
 	req.reRoute = fn => {
 		fn(req);
@@ -102,6 +115,15 @@ export function handleRequest(
 	}
 
 	const logUrl = (req.url || "").replace(/([?&]pass=)[^&]*/i, "$1***");
+	if (FF.config.accessLog) {
+		const startedAt = Date.now();
+		res.once("finish", () => {
+			logger.info(
+				`${req.method} ${logUrl} ${res.statusCode} ${Date.now() - startedAt}ms` +
+					(req.id ? ` [${req.id}]` : ""),
+			);
+		});
+	}
 	logger.info(
 		`Incoming request: ${req.method} ${logUrl}` +
 			(req.id ? ` [${req.id}]` : ""),
@@ -135,7 +157,10 @@ export function handleRequest(
 			logger.debug(
 				`Executing middleware ${++started} of ${matchedMiddlewares.length} matched for path [${middleware.path}]`,
 			);
-			req.params = extractParams(middleware.path, req.path);
+			req.params = refreshParams(
+				req.params,
+				extractParams(middleware.path, req.path),
+			);
 			req.middleware = middleware;
 		},
 		result(result) {

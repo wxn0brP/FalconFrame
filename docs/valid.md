@@ -231,3 +231,53 @@ Example error response:
   }
 }
 ```
+
+## Query and Path Parameters
+
+`validateQuery` and `validateParams` apply the same schema rules to `req.query` and `req.params`. Both are available as middleware and as request methods.
+
+```typescript
+import { validateParams, validateQuery } from "@wxn0brp/falcon-frame";
+
+app.get("/users/:id",
+  validateParams({ id: "required|integer|min:1" }),
+  (req, res) => res.json({ id: req.params.id })
+);
+
+app.get("/search",
+  validateQuery({
+    q: "required|string|min:2",
+    page: "optional|integer|min:1"
+  }),
+  (req, res) => res.json(req.query)
+);
+```
+
+Inside a handler you can validate on demand:
+
+```typescript
+app.get("/search", (req, res) => {
+  const result = req.validQuery({ q: "required|string|min:2" });
+  if (!result.valid) return res.status(400).json(result.validErrors);
+  res.json(req.query);
+});
+```
+
+### Type Coercion
+
+Query strings and path segments are always strings, so `number`, `integer` and `boolean` rules would never pass without conversion. Validation coerces values based on the schema before validating and writes them back to `req.query` or `req.params`:
+
+- `integer`, `int`, `i`: `"42"` becomes `42`
+- `number`, `num`, `n`: `"3.14"` becomes `3.14`
+- `boolean`, `bool`, `b`: `"true"` and `"false"` become booleans
+
+Coercion is on by default. Pass `{ coerce: false }` as the third argument to keep raw strings:
+
+```typescript
+validateQuery(schema, regexRules, { coerce: false });
+```
+
+A value that cannot be converted stays a string and is reported by the normal type rule, for example `id must be an integer`.
+
+Both middleware factories use the configured 400 formatter, so their error responses match `validateBody`.
+

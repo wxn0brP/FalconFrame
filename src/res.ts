@@ -156,7 +156,7 @@ export class FFResponse extends http.ServerResponse {
 						ff.logger.error(`Error rendering view: ${err}`);
 						this.status(500).end("Server Error: Failed to render view.");
 					} else {
-						this.ct(opts.contentType || "text/html");
+						this.ct(opts.contentType || "text/html; charset=utf-8");
 						this.end(str);
 					}
 				},

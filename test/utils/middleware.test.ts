@@ -3,6 +3,7 @@ import {
 	extractParams,
 	getMiddlewares,
 	matchMiddleware,
+	refreshParams,
 } from "../../src/middleware";
 import type { Middleware } from "../../src/types";
 
@@ -118,6 +119,42 @@ describe("extractParams", () => {
 		).toEqual({
 			userId: "1",
 			postId: "2",
+		});
+	});
+});
+
+describe("refreshParams", () => {
+	test("9. keeps coerced values for parameters present in the new path", () => {
+		expect(
+			refreshParams(
+				{
+					id: 42,
+					active: false,
+					stale: true,
+				},
+				{
+					id: "42",
+					active: "false",
+				},
+			),
+		).toEqual({
+			id: 42,
+			active: false,
+		});
+	});
+
+	test("10. uses freshly extracted strings when no coerced value exists", () => {
+		expect(
+			refreshParams(
+				{
+					other: 1,
+				},
+				{
+					id: "5",
+				},
+			),
+		).toEqual({
+			id: "5",
 		});
 	});
 });

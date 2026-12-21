@@ -3,9 +3,15 @@ import { getContentType } from "./body-utils";
 import { createChain } from "./chain";
 import { parseCookies } from "./helpers";
 import { safe404, safe500 } from "./safe";
-import { extractParams, getMiddlewares, matchMiddleware } from "./middleware";
-import { validate } from "./valid";
+import {
+	extractParams,
+	getMiddlewares,
+	matchMiddleware,
+	refreshParams,
+} from "./middleware";
+import { coerceBySchema, validate, validateData } from "./valid";
 import type { FFResponse } from "./res";
+import type { ValidatorFunction } from "./types";
 
 export interface OfflineRequest {
 	method?: string;
@@ -32,6 +38,8 @@ interface Req {
 	FF: FalconFrame<any>;
 	header: (name: string) => string;
 	valid: (schema: any, regexRules?: any) => any;
+	validQuery: ValidatorFunction;
+	validParams: ValidatorFunction;
 }
 
 interface Res {
@@ -126,6 +134,14 @@ export class OfflineEngine {
 					regexRules,
 					isBodyParsed: req.isBodyParsed,
 				}),
+			validQuery: (schema, regexRules, opts = {}) => {
+				if (opts.coerce !== false) coerceBySchema(schema, req.query);
+				return validateData(schema, req.query, regexRules);
+			},
+			validParams: (schema, regexRules, opts = {}) => {
+				if (opts.coerce !== false) coerceBySchema(schema, req.params);
+				return validateData(schema, req.params, regexRules);
+			},
 		};
 
 		if (request.body !== undefined && request.body !== null) {
@@ -163,7 +179,10 @@ export class OfflineEngine {
 
 		const next = createChain(req as any, res as any, matched, {
 			start(middleware) {
-				req.params = extractParams(middleware.path, path);
+				req.params = refreshParams(
+					req.params,
+					extractParams(middleware.path, path),
+				);
 			},
 			result(result) {
 				if (typeof result === "string") res.send(result);

@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { validate, validateBody } from "../../src/valid";
+import {
+	coerceBySchema,
+	validate,
+	validateBody,
+	validateParams,
+	validateQuery,
+} from "../../src/valid";
 import { fakeFF, fakeRequest, fakeResponse } from "../support/fakes";
 
 function run(schema: Record<string, string>, data: any, regexRules?: any) {
@@ -362,5 +368,185 @@ describe("validateBody", () => {
 			msg: "Bad request",
 			errors,
 		});
+	});
+});
+
+describe("required values", () => {
+	test("10. accepts false and zero as present values", () => {
+		expect(
+			run(
+				{
+					active: "required|boolean",
+				},
+				{
+					active: false,
+				},
+			).valid,
+		).toBe(true);
+		expect(
+			run(
+				{
+					count: "required|integer",
+				},
+				{
+					count: 0,
+				},
+			).valid,
+		).toBe(true);
+	});
+
+	test("11. rejects null, undefined and empty strings", () => {
+		for (const value of [
+			null,
+			undefined,
+			"",
+		]) {
+			expect(
+				run(
+					{
+						name: "required",
+					},
+					{
+						name: value,
+					},
+				).valid,
+			).toBe(false);
+		}
+	});
+});
+
+describe("coerceBySchema", () => {
+	test("12. converts strings declared as integer, number or boolean", () => {
+		const data = {
+			int: "42",
+			num: "3.14",
+			yes: "true",
+			no: "false",
+			text: "abc",
+		};
+
+		coerceBySchema(
+			{
+				int: "required|integer",
+				num: "required|number",
+				yes: "required|boolean",
+				no: "required|boolean",
+				text: "required|string",
+			},
+			data,
+		);
+
+		expect(data).toEqual({
+			int: 42,
+			num: 3.14,
+			yes: true,
+			no: false,
+			text: "abc",
+		});
+	});
+
+	test("13. leaves values that cannot be converted as strings", () => {
+		const data = {
+			int: "nope",
+			flag: "1",
+		};
+
+		coerceBySchema(
+			{
+				int: "required|integer",
+				flag: "required|boolean",
+			},
+			data,
+		);
+
+		expect(data).toEqual({
+			int: "nope",
+			flag: "1",
+		});
+	});
+});
+
+describe("validateQuery and validateParams", () => {
+	test("14. validates and coerces query values", () => {
+		const req = fakeRequest({
+			query: {
+				page: "3",
+			},
+		});
+		const res = fakeResponse();
+		let called = 0;
+
+		validateQuery({
+			page: "required|integer|min:1",
+		})(req, res, async () => {
+			called++;
+		});
+
+		expect(called).toBe(1);
+		expect(req.query.page).toBe(3);
+		expect(res.writableEnded).toBe(false);
+	});
+
+	test("15. responds with 400 for an invalid query", () => {
+		const req = fakeRequest({
+			query: {
+				page: "nope",
+			},
+		});
+		const res = fakeResponse();
+		let called = 0;
+
+		validateQuery({
+			page: "required|integer",
+		})(req, res, async () => {
+			called++;
+		});
+
+		expect(called).toBe(0);
+		expect(res.statusCode).toBe(400);
+		expect((res.body as any).errors.page).toEqual([
+			"page must be an integer",
+		]);
+	});
+
+	test("16. honours coerce: false", () => {
+		const req = fakeRequest({
+			query: {
+				page: "3",
+			},
+		});
+		const res = fakeResponse();
+
+		validateQuery(
+			{
+				page: "required|integer",
+			},
+			undefined,
+			{
+				coerce: false,
+			},
+		)(req, res, async () => {});
+
+		expect(req.query.page).toBe("3");
+		expect(res.statusCode).toBe(400);
+	});
+
+	test("17. validates and coerces path parameters", () => {
+		const req = fakeRequest({
+			params: {
+				id: "7",
+			},
+		});
+		const res = fakeResponse();
+		let called = 0;
+
+		validateParams({
+			id: "required|integer",
+		})(req, res, async () => {
+			called++;
+		});
+
+		expect(called).toBe(1);
+		expect(req.params.id).toBe(7);
 	});
 });

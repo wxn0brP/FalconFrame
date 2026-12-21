@@ -1,8 +1,10 @@
+import { collectValidationMeta, setRouteMeta } from "./openapi";
 import { SSEManager } from "./sse";
 import { handleSingleFile, handleStaticFiles } from "./static";
 import {
 	Method,
 	Middleware,
+	OpenApiRouteMeta,
 	RouteHandler,
 	StaticFileOptions,
 	StaticServeOptions,
@@ -17,16 +19,20 @@ export type MiddlewareFn =
 
 export class Router {
 	middlewares: Middleware[] = [];
+	sseManagers = new Set<SSEManager>();
 	isApi = true;
 
 	addRoute(method: Method, path: string, ...handlers: RouteHandler[]) {
 		const handler = handlers.pop();
+		const validation = collectValidationMeta(handlers);
 		handlers.forEach(middleware => this.use(path, middleware));
-		return this.middlewares.push({
+		const entry: Middleware = {
 			path,
 			middleware: handler,
 			method,
-		});
+		};
+		if (validation.length) entry.validation = validation;
+		return this.middlewares.push(entry);
 	}
 
 	use(
@@ -48,6 +54,7 @@ export class Router {
 
 		if (middlewareFn instanceof Router) {
 			if (middlewareFn.isApi) middleware.api = true;
+			middlewareFn.sseManagers = this.sseManagers;
 			middleware.router = middlewareFn.middlewares;
 		} else if ("getRouteHandler" in middlewareFn) {
 			middleware.middleware = middlewareFn.getRouteHandler();
@@ -123,6 +130,7 @@ export class Router {
 		const lastHandler = handlers.pop() || (() => {});
 
 		const manager = new SSEManager();
+		this.sseManagers.add(manager);
 		handlers.push(manager.getMiddleware(lastHandler));
 
 		this.addRoute("get", path, ...handlers);
@@ -136,6 +144,11 @@ export class Router {
 		return this;
 	}
 
+	/** Attach OpenAPI metadata to a route. Returns true when the route was found. */
+	describe(method: Method, path: string, meta: OpenApiRouteMeta) {
+		return setRouteMeta(this.middlewares, method, path, meta);
+	}
+
 	router(
 		path: string = "/",
 		opts: {
@@ -144,6 +157,7 @@ export class Router {
 	) {
 		const router = new Router();
 		router.isApi = opts.api ?? true;
+		router.sseManagers = this.sseManagers;
 		this.use(path, router);
 		return router;
 	}

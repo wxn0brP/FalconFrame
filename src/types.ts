@@ -47,8 +47,10 @@ export interface DebugOptions {
 	logs?: boolean;
 }
 
+export type CoercedValue = string | number | boolean;
+
 export interface Params {
-	[key: string]: string;
+	[key: string]: CoercedValue;
 }
 
 export interface Cookies {
@@ -56,7 +58,7 @@ export interface Cookies {
 }
 
 export interface Query {
-	[key: string]: string;
+	[key: string]: CoercedValue;
 }
 
 export interface Body {
@@ -109,6 +111,8 @@ export class FFRequest extends http.IncomingMessage {
 		schema: ValidationSchema,
 		regexRules?: Record<string, RegExp | string>,
 	) => ValidationResult;
+	validQuery: ValidatorFunction;
+	validParams: ValidatorFunction;
 	middleware: Middleware;
 	id?: string;
 	sseId?: string;
@@ -125,6 +129,8 @@ export interface Middleware {
 	router?: Middleware[];
 	customParser?: true;
 	api?: true;
+	validation?: ValidationMeta[];
+	openapi?: OpenApiRouteMeta;
 }
 
 export interface CookieOptions {
@@ -137,6 +143,47 @@ export interface CookieOptions {
 
 export interface ValidationSchema {
 	[key: string]: string;
+}
+
+export type ValidatorFunction = (
+	schema: ValidationSchema,
+	regexRules?: Record<string, RegExp | string>,
+	opts?: ValidationMiddlewareOptions,
+) => ValidationResult;
+
+export type ValidationSource = "body" | "query" | "params";
+
+export interface ValidationMeta {
+	source: ValidationSource;
+	schema: ValidationSchema;
+	regexRules?: Record<string, RegExp | string>;
+	coerce?: boolean;
+}
+
+export interface ValidationMiddlewareOptions {
+	/** Convert string values to the types declared in the schema. Defaults to `true`. */
+	coerce?: boolean;
+}
+
+export interface OpenApiRouteMeta {
+	summary?: string;
+	description?: string;
+	tags?: string[];
+	deprecated?: boolean;
+	operationId?: string;
+	responses?: Record<string, string>;
+}
+
+export interface OpenApiOptions {
+	/** Path used by `serveOpenApi`. Defaults to `/openapi.json`. */
+	path?: string;
+	title?: string;
+	version?: string;
+	description?: string;
+	servers?: {
+		url: string;
+		description?: string;
+	}[];
 }
 
 export interface ValidationResult {
@@ -212,6 +259,10 @@ export interface FFOpts {
 		text?: boolean;
 	};
 	xRequestId?: "auto" | "disable" | "manual";
+	/** Log method, path, status and duration when a response finishes. Defaults to `false`. */
+	accessLog?: boolean;
+	/** Maximum time in ms to wait for in-flight requests during `close()`. Defaults to 10000. */
+	shutdownTimeout?: number;
 }
 
 /** One layout, or several applied in order from innermost to full document. */

@@ -18,6 +18,8 @@ export interface ResolvedConfig {
 	xRequestId?: "auto" | "disable" | "manual";
 	disableParser: FFOpts["disableParser"];
 	debug: ResolvedDebugConfig;
+	accessLog: boolean;
+	shutdownTimeout: number;
 }
 
 export function isDebugEnabled(enabled: boolean | undefined) {
@@ -51,5 +53,7 @@ export function resolveConfig(opts: FFOpts = {}): ResolvedConfig {
 			rateLimit: debug.rateLimit ?? true,
 			hosts: debug.hosts ?? [],
 		},
+		accessLog: opts.accessLog ?? false,
+		shutdownTimeout: opts.shutdownTimeout ?? 10_000,
 	};
 }

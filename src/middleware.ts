@@ -11,7 +11,7 @@ export function matchMiddleware(
 	for (const middleware of middlewares) {
 		const cleanedMiddleware = middleware.path.replace(/\/$/, "");
 
-		if (middleware.use) {
+		if (middleware.use && !cleanedMiddleware.includes(":")) {
 			if (url.startsWith(cleanedMiddleware)) {
 				matchedMiddlewares.push(middleware);
 			}
@@ -97,6 +97,22 @@ export function getMiddlewares(
 		}
 	}
 
+	return result;
+}
+
+/** Keeps coerced parameter values while refreshing the rest for the next middleware. */
+export function refreshParams(
+	current: Record<string, any>,
+	extracted: Record<string, string>,
+) {
+	const result: Record<string, any> = {
+		...extracted,
+	};
+	for (const key in extracted) {
+		if (typeof current[key] === "string" || current[key] === undefined)
+			continue;
+		result[key] = current[key];
+	}
 	return result;
 }
 

@@ -5,9 +5,11 @@ import * as bodyParser from "./body";
 import { parseLimit } from "./body-utils";
 import { isDebugEnabled, resolveConfig, type ResolvedConfig } from "./config";
 import { createCORS } from "./cors";
+import { buildOpenApi } from "./openapi";
 import { createDebug, generateDebugToken } from "./debug";
 import { ErrorHandlers } from "./error-handlers";
 import { formatListenHost, parseListenTarget } from "./helpers";
+import { Lifecycle, type CloseOptions } from "./lifecycle";
 import { resolveHTTPSConfig } from "./https";
 import { renderHTML } from "./render";
 import { handleRequest } from "./req";
@@ -25,6 +27,7 @@ import type {
 	FFRequest,
 	FinalHandler,
 	ListenAddress,
+	OpenApiOptions,
 	ParseBodyFunction,
 	RouteHandler,
 	StandardBodyParserOptions,
@@ -47,6 +50,9 @@ export class FalconFrame<Vars extends Record<string, any> = {}> extends Router {
 	};
 
 	errorHandlers: ErrorHandlers = new ErrorHandlers();
+	lifecycle = new Lifecycle();
+	shutdownHooks: (() => any)[] = [];
+	httpServer?: http.Server;
 
 	constructor(opts: Partial<FFOpts> = {}) {
 		super();
@@ -149,6 +155,8 @@ export class FalconFrame<Vars extends Record<string, any> = {}> extends Router {
 		beforeHandleRequest?: BeforeHandleRequest,
 	) {
 		const server = http.createServer(this.getApp(beforeHandleRequest));
+		this.httpServer = server;
+		this.lifecycle.track(server);
 		const { host = "", port: parsedPort } = parseListenTarget(port);
 
 		let printUrl = false;
@@ -235,6 +243,18 @@ export class FalconFrame<Vars extends Record<string, any> = {}> extends Router {
 		return this;
 	}
 
+	/** Build an OpenAPI 3.0.3 document from registered routes and validation schemas. */
+	openapi(opts: OpenApiOptions = {}) {
+		return buildOpenApi(this.middlewares, opts);
+	}
+
+	/** Mount a GET endpoint that serves the OpenAPI document. */
+	serveOpenApi(opts: OpenApiOptions = {}) {
+		const { path = "/openapi.json", ...docOpts } = opts;
+		this.get(path, () => this.openapi(docOpts));
+		return this;
+	}
+
 	setVar<K extends keyof CombinedVars<Vars>>(
 		key: K,
 		value: CombinedVars<Vars>[K],
@@ -288,6 +308,7 @@ export class FalconFrame<Vars extends Record<string, any> = {}> extends Router {
 		if (!httpsConfig) return server;
 
 		this.httpsServer = https.createServer(httpsConfig.options, this.getApp());
+		this.lifecycle.track(this.httpsServer);
 		this.httpsServer.listen(httpsConfig.port, "::", () => {
 			const address = this.httpsServer?.address();
 			const actualPort =
@@ -300,6 +321,29 @@ export class FalconFrame<Vars extends Record<string, any> = {}> extends Router {
 		});
 
 		return server;
+	}
+
+	get isShuttingDown() {
+		return this.lifecycle.isShuttingDown;
+	}
+
+	/** Register a cleanup callback invoked when `close()` starts. */
+	onShutdown(fn: () => any) {
+		this.shutdownHooks.push(fn);
+		return this;
+	}
+
+	/** Stop accepting requests and wait for in-flight ones to finish. */
+	close(opts: CloseOptions = {}) {
+		return this.lifecycle.close(
+			{
+				timeout: opts.timeout ?? this.config.shutdownTimeout,
+			},
+			async () => {
+				for (const hook of this.shutdownHooks) await hook();
+				for (const manager of this.sseManagers) manager.disconnectAll();
+			},
+		);
 	}
 
 	/** @deprecated use `app.errorHandlers.set400Formatter` */
@@ -338,13 +382,29 @@ export type { OfflineRequest, OfflineResponse } from "./engine";
 export { ErrorHandlers } from "./error-handlers";
 export * as Helpers from "./helpers";
 export { resolveHTTPSConfig } from "./https";
+export type { CloseOptions } from "./lifecycle";
+export { buildOpenApi } from "./openapi";
 export type {
+	CoercedValue,
 	CompressionOptions,
 	ListenAddress,
 	FFOpts as Opts,
+	OpenApiOptions,
+	OpenApiRouteMeta,
 	ProxyMode,
+	ValidationMeta,
+	ValidationMiddlewareOptions,
+	ValidationResult,
+	ValidationSchema,
+	ValidatorFunction,
 } from "./types";
-export { validateBody } from "./valid";
+export {
+	coerceBySchema,
+	validateBody,
+	validateData,
+	validateParams,
+	validateQuery,
+} from "./valid";
 export {
 	FFRequest,
 	FFResponse,

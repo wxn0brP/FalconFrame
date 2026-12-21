@@ -1,9 +1,35 @@
-import { RouteHandler, ValidationResult, ValidationSchema } from "./types";
+import { attachValidationMeta } from "./metadata";
+import type { FFResponse } from "./res";
+import type {
+	FFRequest,
+	RouteHandler,
+	ValidationMiddlewareOptions,
+	ValidationResult,
+	ValidationSchema,
+} from "./types";
 
 const optionalKeys = new Set([
 	"nullable",
 	"optional",
 	"opt",
+]);
+
+const integerRules = new Set([
+	"integer",
+	"int",
+	"i",
+]);
+
+const numberRules = new Set([
+	"number",
+	"num",
+	"n",
+]);
+
+const booleanRules = new Set([
+	"boolean",
+	"bool",
+	"b",
 ]);
 
 export interface ValidateBody {
@@ -13,19 +39,11 @@ export interface ValidateBody {
 	isBodyParsed: boolean;
 }
 
-export function validate(opts: ValidateBody): ValidationResult {
-	if (!opts.isBodyParsed) {
-		return {
-			valid: false,
-			validErrors: {
-				_body: [
-					"Request body could not be parsed. Check Content-Type header and body format.",
-				],
-			},
-		};
-	}
-
-	const { schema, data, regexRules } = opts;
+export function validateData(
+	schema: ValidationSchema,
+	data: any,
+	regexRules?: Record<string, RegExp | string>,
+): ValidationResult {
 	const errors: Record<string, string[]> = {};
 	let isValid = true;
 
@@ -33,7 +51,7 @@ export function validate(opts: ValidateBody): ValidationResult {
 		const rules = schema[key].split("|");
 		const value = data[key];
 		const fieldErrors: string[] = [];
-		const isOptional = rules.some(r => optionalKeys.has(r));
+		const isOptional = rules.some(rule => optionalKeys.has(rule));
 
 		if (isOptional && (value === null || value === undefined)) {
 			continue;
@@ -44,7 +62,12 @@ export function validate(opts: ValidateBody): ValidationResult {
 			switch (ruleName) {
 				case "required":
 				case "r":
-					if (!value && value !== 0) {
+					if (
+						value === undefined ||
+						value === null ||
+						value === "" ||
+						(typeof value === "number" && Number.isNaN(value))
+					) {
 						fieldErrors.push(`${key} is required`);
 					}
 					break;
@@ -197,20 +220,125 @@ export function validate(opts: ValidateBody): ValidationResult {
 	};
 }
 
+export function validate(opts: ValidateBody): ValidationResult {
+	if (!opts.isBodyParsed) {
+		return {
+			valid: false,
+			validErrors: {
+				_body: [
+					"Request body could not be parsed. Check Content-Type header and body format.",
+				],
+			},
+		};
+	}
+
+	return validateData(opts.schema, opts.data, opts.regexRules);
+}
+
+/** Converts string query/path values to the types declared in the schema. */
+export function coerceBySchema(
+	schema: ValidationSchema,
+	data: Record<string, any>,
+) {
+	for (const key in schema) {
+		const value = data[key];
+		if (typeof value !== "string") continue;
+
+		const names = schema[key].split("|").map(rule => rule.split(":")[0]);
+		const trimmed = value.trim();
+
+		if (names.some(name => integerRules.has(name)) && /^-?\d+$/.test(trimmed)) {
+			data[key] = Number(trimmed);
+		} else if (
+			names.some(name => numberRules.has(name)) &&
+			trimmed !== "" &&
+			!Number.isNaN(Number(value))
+		) {
+			data[key] = Number(value);
+		} else if (names.some(name => booleanRules.has(name))) {
+			if (trimmed.toLowerCase() === "true") data[key] = true;
+			else if (trimmed.toLowerCase() === "false") data[key] = false;
+		}
+	}
+
+	return data;
+}
+
+function respondValidationError(
+	res: FFResponse,
+	validErrors: ValidationResult["validErrors"],
+) {
+	const errorResponse = res.FF.errorHandlers._400_formatter(validErrors);
+	res.status(400).json(errorResponse);
+}
+
+function validateRequestData(
+	data: Record<string, any>,
+	schema: ValidationSchema,
+	regexRules: Record<string, RegExp | string> | undefined,
+	opts: ValidationMiddlewareOptions,
+) {
+	if (opts.coerce !== false) coerceBySchema(schema, data);
+	return validateData(schema, data, regexRules);
+}
+
+export function validateQuery(
+	schema: ValidationSchema,
+	regexRules?: Record<string, RegExp | string>,
+	opts: ValidationMiddlewareOptions = {},
+): RouteHandler {
+	return attachValidationMeta(
+		(req: FFRequest, res: FFResponse, next: () => Promise<void>) => {
+			const result = validateRequestData(req.query, schema, regexRules, opts);
+			if (!result.valid) return respondValidationError(res, result.validErrors);
+			return next();
+		},
+		{
+			source: "query",
+			schema,
+			regexRules,
+			coerce: opts.coerce !== false,
+		},
+	);
+}
+
+export function validateParams(
+	schema: ValidationSchema,
+	regexRules?: Record<string, RegExp | string>,
+	opts: ValidationMiddlewareOptions = {},
+): RouteHandler {
+	return attachValidationMeta(
+		(req: FFRequest, res: FFResponse, next: () => Promise<void>) => {
+			const result = validateRequestData(req.params, schema, regexRules, opts);
+			if (!result.valid) return respondValidationError(res, result.validErrors);
+			return next();
+		},
+		{
+			source: "params",
+			schema,
+			regexRules,
+			coerce: opts.coerce !== false,
+		},
+	);
+}
+
 export function validateBody(
 	schema: ValidationSchema,
 	regexRules?: Record<string, RegExp | string>,
 ): RouteHandler {
-	return (req, res, next) => {
-		const validationResult = req.valid(schema, regexRules);
-		if (!validationResult.valid) {
-			const errorResponse = res.FF.errorHandlers._400_formatter(
-				validationResult.validErrors,
-			);
-			res.status(400).json(errorResponse);
-			return;
-		}
+	return attachValidationMeta(
+		(req: FFRequest, res: FFResponse, next: () => Promise<void>) => {
+			const validationResult = req.valid(schema, regexRules);
+			if (!validationResult.valid) {
+				return respondValidationError(res, validationResult.validErrors);
+			}
 
-		next();
-	};
+			next();
+		},
+		{
+			source: "body",
+			schema,
+			regexRules,
+		},
+	);
 }

@@ -60,4 +60,11 @@ export class SSEManager {
 		client.res.end();
 		this._clients.delete(id);
 	}
+
+	disconnectAll() {
+		for (const id of [
+			...this._clients.keys(),
+		])
+			this.disconnect(id);
+	}
 }

@@ -15,6 +15,7 @@ A minimal, modular TypeScript http server library.
 - HTTPS via environment variables, both servers with `app.l()`
 - Body limits and read timeouts
 - Compression middleware
+- OpenAPI 3.0.3 generation from validation schemas
 
 ## Installation
 
