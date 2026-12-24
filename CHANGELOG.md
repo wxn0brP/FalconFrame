@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [0.9.16](https://github.com/wxn0brP/FalconFrame/compare/v0.9.15...v0.9.16) (2026-12-24)
+
+
+### Features
+
+* improve ([857d3d9](https://github.com/wxn0brP/FalconFrame/commit/857d3d9766b6a9ce6642028b86a2044785d656f7))
+
 ### [0.9.15](https://github.com/wxn0brP/FalconFrame/compare/v0.9.14...v0.9.15) (2026-12-11)
 
 
