@@ -81,12 +81,16 @@ export interface StandardBodyParserOptions {
 }
 
 export interface CompressionOptions {
-	/** Responses smaller than this (in bytes) are sent uncompressed. Defaults to 1024. */
+	/** Responses smaller than this (in bytes) are sent uncompressed. Defaults to 2048. */
 	threshold?: number;
-	/** Brotli quality, 0-11. Defaults to 4. */
+	/** Brotli quality, 0-11. Defaults to 2. */
 	brotliQuality?: number;
-	/** gzip/deflate level, 0-9. Defaults to 6. */
+	/** gzip/deflate level, 0-9. Defaults to 3. */
 	gzipLevel?: number;
+	/** Maximum number of responses compressed at once. Extra responses are sent uncompressed. Defaults to 32. */
+	maxConcurrent?: number;
+	/** Cached compressed single-shot responses (up to 256 KB each, 4 MB total). Set 0 to disable. Defaults to 128. */
+	cacheSize?: number;
 }
 
 export class FFRequest extends http.IncomingMessage {

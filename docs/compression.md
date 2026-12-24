@@ -6,10 +6,10 @@ Compression is an opt-in middleware. It compresses responses with Brotli, gzip o
 
 ### Content negotiation
 
-- Encodings are picked by `q` value, so `br;q=0` disables Brotli.
-- `Vary: Accept-Encoding` is set on every response.
-- `Cache-Control: no-transform` skips compression.
-- `204` and `304` are skipped.
+- Encodings are picked by `q` value, so `br;q=0` disables Brotli. Explicitly listed encodings win over `*` at the same `q`.
+- `Vary: Accept-Encoding` is set only when a response is actually compressed.
+- `Cache-Control: no-transform` skips compression, including when set by a later middleware or route handler.
+- `204`, `205`, `304`, `HEAD` and `1xx` responses are skipped.
 
 ### Content types
 
@@ -24,15 +24,19 @@ Compression is an opt-in middleware. It compresses responses with Brotli, gzip o
 
 ### Size
 
-Responses smaller than `threshold` are sent uncompressed when the length is known, either from a single `end()` call or from a `Content-Length` header.
+Responses smaller than `threshold` are sent uncompressed. When the final size is unknown, the first bytes are buffered up to `threshold` before deciding, so streamed files and responses written in multiple chunks also respect it.
+
+Compression is skipped when `maxConcurrent` responses are already being compressed. Identical single-shot responses up to 256 KB are cached by content hash and encoding, so repeat requests skip compression entirely.
 
 ### Options
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `threshold` | `1024` | Minimum size in bytes before compressing |
-| `brotliQuality` | `4` | Brotli quality, 0-11 |
-| `gzipLevel` | `6` | gzip/deflate level, 0-9 |
+| `threshold` | `2048` | Minimum size in bytes before compressing |
+| `brotliQuality` | `2` | Brotli quality, 0-11 |
+| `gzipLevel` | `3` | gzip/deflate level, 0-9 |
+| `maxConcurrent` | `32` | Maximum simultaneous compressions |
+| `cacheSize` | `128` | Cached compressed responses (0 disables) |
 
 ## Examples
 

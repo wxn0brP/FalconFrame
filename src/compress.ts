@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { Transform } from "stream";
 import {
 	createBrotliCompress,
@@ -7,7 +8,66 @@ import {
 } from "zlib";
 import { FFResponse } from "./res";
 import { CompressionOptions, FFRequest, RouteHandler } from "./types";
-import { safe500 } from "./safe";
+
+type Encoding = "br" | "gzip" | "deflate";
+
+const DEFAULT_THRESHOLD = 2048;
+const DEFAULT_BROTLI_QUALITY = 2;
+const DEFAULT_GZIP_LEVEL = 3;
+const DEFAULT_MAX_CONCURRENT = 32;
+const DEFAULT_CACHE_SIZE = 128;
+
+const CACHE_MAX_BODY = 256 * 1024;
+const CACHE_MAX_BYTES = 4 * 1024 * 1024;
+
+const compressedCache = new Map<string, Buffer>();
+let cachedBytes = 0;
+let activeCompressions = 0;
+
+function cacheGet(key: string) {
+	const value = compressedCache.get(key);
+	if (value) {
+		compressedCache.delete(key);
+		compressedCache.set(key, value);
+	}
+	return value;
+}
+
+function cacheSet(key: string, value: Buffer, maxEntries: number) {
+	if (maxEntries <= 0 || value.length > CACHE_MAX_BYTES) return;
+	const existing = compressedCache.get(key);
+	if (existing) {
+		compressedCache.delete(key);
+		cachedBytes -= existing.length;
+	}
+	compressedCache.set(key, value);
+	cachedBytes += value.length;
+	while (compressedCache.size > maxEntries || cachedBytes > CACHE_MAX_BYTES) {
+		const oldest = compressedCache.keys().next().value;
+		if (oldest === undefined) break;
+		cachedBytes -= compressedCache.get(oldest)!.length;
+		compressedCache.delete(oldest);
+	}
+}
+
+function cacheKey(encoding: Encoding, opts: CompressionOptions, body: Buffer) {
+	if (
+		body.length > CACHE_MAX_BODY ||
+		(opts.cacheSize ?? DEFAULT_CACHE_SIZE) <= 0
+	)
+		return null;
+	const quality =
+		encoding === "br"
+			? (opts.brotliQuality ?? DEFAULT_BROTLI_QUALITY)
+			: (opts.gzipLevel ?? DEFAULT_GZIP_LEVEL);
+	return `${encoding}:${quality}:${createHash("md5").update(body).digest("hex")}`;
+}
+
+function asBuffer(chunk: any, encoding?: BufferEncoding): Buffer {
+	if (Buffer.isBuffer(chunk)) return chunk;
+	if (typeof chunk === "string") return Buffer.from(chunk, encoding);
+	return Buffer.from(chunk);
+}
 
 function isCompressible(contentType: string) {
 	if (!contentType) return true;
@@ -27,8 +87,6 @@ function isCompressible(contentType: string) {
 	return true;
 }
 
-type Encoding = "br" | "gzip" | "deflate";
-
 const preference: Record<Encoding, number> = {
 	br: 0,
 	gzip: 1,
@@ -39,6 +97,7 @@ function pickEncoding(header: unknown): Encoding | null {
 	if (typeof header !== "string" || !header) return null;
 
 	const encodings: Map<Encoding, number> = new Map();
+	const explicit = new Set<Encoding>();
 	let wildcardQ = -1;
 
 	for (const part of header.split(",")) {
@@ -50,7 +109,7 @@ function pickEncoding(header: unknown): Encoding | null {
 			const [key, value] = param.trim().split("=");
 			if (key?.toLowerCase() === "q") {
 				const parsed = Number.parseFloat(value);
-				q = Number.isNaN(parsed) ? 0 : parsed;
+				q = Number.isNaN(parsed) ? 0 : Math.min(Math.max(parsed, 0), 1);
 			}
 		}
 
@@ -58,26 +117,39 @@ function pickEncoding(header: unknown): Encoding | null {
 			wildcardQ = q;
 		} else if (name === "br" || name === "gzip" || name === "deflate") {
 			encodings.set(name, q);
+			explicit.add(name);
 		}
 	}
 
 	if (wildcardQ >= 0) {
-		if (!encodings.has("br")) encodings.set("br", wildcardQ);
-		if (!encodings.has("gzip")) encodings.set("gzip", wildcardQ);
-		if (!encodings.has("deflate")) encodings.set("deflate", wildcardQ);
+		for (const name of [
+			"br",
+			"gzip",
+			"deflate",
+		] as const) {
+			if (!encodings.has(name)) encodings.set(name, wildcardQ);
+		}
 	}
 
 	let best: Encoding | null = null;
 	let bestQ = 0;
 	let bestRank = Number.POSITIVE_INFINITY;
+	let bestExplicit = false;
 
 	for (const [name, q] of encodings) {
 		if (q <= 0) continue;
 		const rank = preference[name];
-		if (q > bestQ || (q === bestQ && rank < bestRank)) {
+		const isExplicit = explicit.has(name);
+		if (
+			q > bestQ ||
+			(q === bestQ &&
+				((isExplicit && !bestExplicit) ||
+					(isExplicit === bestExplicit && rank < bestRank)))
+		) {
 			best = name;
 			bestQ = q;
 			bestRank = rank;
+			bestExplicit = isExplicit;
 		}
 	}
 
@@ -106,28 +178,52 @@ export function compression(
 	if (req._compression) return;
 	req._compression = true;
 
-	if (res.headersSent) return;
+	if (res.headersSent || res.writableEnded) return;
 
-	const threshold = opts.threshold ?? 1024;
-	const cacheControl = String(
-		res.getHeader("cache-control") || "",
-	).toLowerCase();
-	if (cacheControl.includes("no-transform")) return;
+	const threshold = opts.threshold ?? DEFAULT_THRESHOLD;
+	const maxConcurrent = opts.maxConcurrent ?? DEFAULT_MAX_CONCURRENT;
+	const cacheSize = opts.cacheSize ?? DEFAULT_CACHE_SIZE;
+
+	const noTransform = () =>
+		String(res.getHeader("cache-control") || "")
+			.toLowerCase()
+			.includes("no-transform");
+
+	if (noTransform()) return;
 
 	const encodingType = pickEncoding(req.headers["accept-encoding"]);
 	if (!encodingType) return;
 
-	appendVary(res, "Accept-Encoding");
+	const originalWrite = res.write;
+	const originalEnd = res.end;
+
+	let state: "idle" | "buffering" | "compressing" | "passthrough" = "idle";
+	let pending: Buffer[] = [];
+	let pendingBytes = 0;
+	let compressor: Transform | null = null;
+	let paused = false;
+	let holdsSlot = false;
+	let cacheEntryKey: string | null = null;
+	let cacheParts: Buffer[] | null = null;
+
+	const releaseSlot = () => {
+		if (!holdsSlot) return;
+		holdsSlot = false;
+		activeCompressions--;
+	};
 
 	const createCompressor = (): Transform => {
 		if (encodingType === "br") {
 			return createBrotliCompress({
 				params: {
-					[zlibConstants.BROTLI_PARAM_QUALITY]: opts.brotliQuality ?? 4,
+					[zlibConstants.BROTLI_PARAM_QUALITY]:
+						opts.brotliQuality ?? DEFAULT_BROTLI_QUALITY,
+					[zlibConstants.BROTLI_PARAM_LGWIN]: 20,
+					[zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
 				},
 			});
 		}
-		const level = opts.gzipLevel ?? 6;
+		const level = opts.gzipLevel ?? DEFAULT_GZIP_LEVEL;
 		return encodingType === "gzip"
 			? createGzip({
 					level,
@@ -137,57 +233,108 @@ export function compression(
 				});
 	};
 
-	const originalWrite = res.write;
-	const originalEnd = res.end;
-	let compressionStream: Transform | null = null;
-	let initialized = false;
-
 	const usable = () => {
-		if (res.statusCode === 204 || res.statusCode === 304) return false;
+		if (
+			res.statusCode < 200 ||
+			res.statusCode === 204 ||
+			res.statusCode === 205 ||
+			res.statusCode === 304 ||
+			req.method === "HEAD"
+		)
+			return false;
+		if (noTransform()) return false;
 		if (!isCompressible(String(res.getHeader("content-type") || "")))
 			return false;
 		const length = res.getHeader("content-length");
 		if (length !== undefined && Number(length) < threshold) return false;
-		return true;
-	};
-
-	const init = (): boolean => {
-		if (initialized) return compressionStream !== null;
-		initialized = true;
-		if (!usable()) return false;
-
-		compressionStream = createCompressor();
-		res.setHeader("Content-Encoding", encodingType);
-		res.removeHeader("Content-Length");
-
-		compressionStream.on("data", chunk => {
-			originalWrite.call(res, chunk);
-		});
-		compressionStream.on("end", () => {
-			originalEnd.call(res);
-		});
-		compressionStream.on("error", err => {
-			res.write = originalWrite;
-			res.end = originalEnd;
-
-			if (res.headersSent) {
-				res.destroy(err);
-				return;
-			}
-
-			safe500(err, req, res);
-			if (!res.writableEnded) res.end();
-		});
-		res.on("close", () => {
-			compressionStream?.destroy();
-		});
-
-		return true;
+		return activeCompressions < maxConcurrent;
 	};
 
 	const restore = () => {
 		res.write = originalWrite;
 		res.end = originalEnd;
+	};
+
+	const flushPending = () => {
+		const queued = pending;
+		pending = [];
+		pendingBytes = 0;
+		for (const item of queued) compressor!.write(item);
+	};
+
+	const flushPendingUncompressed = () => {
+		const queued = pending;
+		pending = [];
+		pendingBytes = 0;
+		for (const item of queued) originalWrite.call(res, item);
+	};
+
+	const skipCompression = () => {
+		state = "passthrough";
+		restore();
+		flushPendingUncompressed();
+	};
+
+	const onResError = (err: Error) => {
+		compressor?.destroy(err);
+	};
+
+	const onResClose = () => {
+		releaseSlot();
+		compressor?.destroy();
+	};
+
+	const startCompression = () => {
+		compressor = createCompressor();
+		activeCompressions++;
+		holdsSlot = true;
+		state = "compressing";
+
+		appendVary(res, "Accept-Encoding");
+		res.setHeader("Content-Encoding", encodingType);
+		res.removeHeader("Content-Length");
+		res.writeHead(res.statusCode);
+
+		compressor.on("data", chunk => {
+			cacheParts?.push(chunk);
+			paused = true;
+			compressor!.pause();
+			if (originalWrite.call(res, chunk)) {
+				paused = false;
+				compressor!.resume();
+			} else {
+				res.once("drain", () => {
+					paused = false;
+					compressor?.resume();
+				});
+			}
+		});
+		compressor.on("end", () => {
+			if (cacheEntryKey && cacheParts) {
+				cacheSet(cacheEntryKey, Buffer.concat(cacheParts), cacheSize);
+			}
+			cacheParts = null;
+			releaseSlot();
+			originalEnd.call(res);
+		});
+		compressor.on("error", err => {
+			cacheParts = null;
+			releaseSlot();
+			restore();
+			res.destroy(err);
+		});
+		res.on("error", onResError);
+		res.on("close", onResClose);
+	};
+
+	const sendUncompressed = (
+		buffer?: Buffer,
+		enc?: BufferEncoding,
+		cb?: () => void,
+	) => {
+		skipCompression();
+		if (cb) res.once("finish", cb);
+		return originalEnd.call(res, buffer, enc);
 	};
 
 	// @ts-ignore
@@ -196,21 +343,46 @@ export function compression(
 		const callback = typeof encoding === "function" ? encoding : cb;
 		const enc = typeof encoding === "function" ? undefined : encoding;
 
-		if (!res.headersSent) {
-			if (!init()) {
-				restore();
-				res.writeHead(res.statusCode);
-				return originalWrite.call(res, chunk, enc, callback);
-			}
-			res.writeHead(res.statusCode);
+		if (state === "passthrough") {
+			return originalWrite.call(res, chunk, enc, callback);
 		}
-
-		if (!compressionStream) {
-			restore();
+		if (state === "compressing") {
+			const accepted = compressor!.write(chunk, enc, callback);
+			return accepted && !paused;
+		}
+		if (res.headersSent) {
+			skipCompression();
 			return originalWrite.call(res, chunk, enc, callback);
 		}
 
-		return compressionStream.write(chunk, enc, callback);
+		if (state === "idle") {
+			const length = res.getHeader("content-length");
+			if (length !== undefined) {
+				if (!usable()) {
+					skipCompression();
+					return originalWrite.call(res, chunk, enc, callback);
+				}
+				startCompression();
+				return compressor!.write(chunk, enc, callback);
+			}
+			state = "buffering";
+		}
+
+		const buffer = asBuffer(chunk, enc);
+		pending.push(buffer);
+		pendingBytes += buffer.length;
+		if (callback) callback();
+
+		if (pendingBytes >= threshold) {
+			if (!usable()) {
+				skipCompression();
+				return true;
+			}
+			startCompression();
+			flushPending();
+			return !paused;
+		}
+		return true;
 	};
 
 	// @ts-ignore
@@ -230,53 +402,65 @@ export function compression(
 			finalEncoding = undefined;
 		}
 
-		// Single-shot response: honour the threshold before compressing.
-		if (!res.headersSent && !initialized && finalChunk !== undefined) {
-			const buffer = Buffer.isBuffer(finalChunk)
-				? finalChunk
-				: Buffer.from(finalChunk, finalEncoding);
-			const length = res.getHeader("content-length");
-			const tooSmall =
-				buffer.length < threshold &&
-				(length === undefined || Number(length) < threshold);
+		const finalBuffer =
+			finalChunk !== undefined
+				? asBuffer(finalChunk, finalEncoding)
+				: undefined;
 
-			if (tooSmall || !init()) {
-				restore();
-				if (finalCb) res.once("finish", finalCb);
-				return originalEnd.call(res, buffer, finalEncoding);
-			}
-
+		if (state === "passthrough") {
 			if (finalCb) res.once("finish", finalCb);
-			res.writeHead(res.statusCode);
-			compressionStream!.write(buffer);
-			compressionStream!.end();
+			return originalEnd.call(res, finalChunk, finalEncoding);
+		}
+		if (state === "compressing") {
+			if (finalCb) res.once("finish", finalCb);
+			if (finalBuffer !== undefined) compressor!.write(finalBuffer);
+			compressor!.end();
 			return res;
 		}
-
-		if (!res.headersSent) {
-			if (!init()) {
-				restore();
-				if (finalCb) res.once("finish", finalCb);
-				if (finalChunk !== undefined) {
-					originalWrite.call(res, finalChunk, finalEncoding);
-				}
-				originalEnd.call(res);
-				return res;
-			}
-			res.writeHead(res.statusCode);
-		}
-
-		if (finalCb) res.once("finish", finalCb);
-
-		if (!compressionStream) {
-			restore();
+		if (res.headersSent) {
+			skipCompression();
+			if (finalCb) res.once("finish", finalCb);
 			return originalEnd.call(res, finalChunk, finalEncoding);
 		}
 
-		if (finalChunk !== undefined) {
-			res.write(finalChunk, finalEncoding);
+		if (state === "idle" && pendingBytes === 0 && finalBuffer !== undefined) {
+			const length = res.getHeader("content-length");
+			const tooSmall =
+				finalBuffer.length < threshold &&
+				(length === undefined || Number(length) < threshold);
+			if (tooSmall || !usable()) {
+				return sendUncompressed(finalBuffer, finalEncoding, finalCb);
+			}
+
+			const key = cacheKey(encodingType, opts, finalBuffer);
+			const cached = key ? cacheGet(key) : undefined;
+			if (cached) {
+				appendVary(res, "Accept-Encoding");
+				res.setHeader("Content-Encoding", encodingType);
+				res.setHeader("Content-Length", cached.length);
+				if (finalCb) res.once("finish", finalCb);
+				return originalEnd.call(res, cached);
+			}
+
+			startCompression();
+			cacheEntryKey = key;
+			cacheParts = key ? [] : null;
+			if (finalCb) res.once("finish", finalCb);
+			compressor!.write(finalBuffer);
+			compressor!.end();
+			return res;
 		}
-		compressionStream.end();
+
+		const total = pendingBytes + (finalBuffer?.length ?? 0);
+		if (total < threshold || !usable()) {
+			return sendUncompressed(finalBuffer, finalEncoding, finalCb);
+		}
+
+		startCompression();
+		flushPending();
+		if (finalCb) res.once("finish", finalCb);
+		if (finalBuffer !== undefined) compressor!.write(finalBuffer);
+		compressor!.end();
 		return res;
 	};
 }
