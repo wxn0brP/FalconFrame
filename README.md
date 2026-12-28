@@ -16,6 +16,7 @@ A minimal, modular TypeScript http server library.
 - Body limits and read timeouts
 - Compression middleware
 - OpenAPI 3.0.3 generation from validation schemas
+- npm template packs with templates, layouts, and partials
 
 ## Installation
 

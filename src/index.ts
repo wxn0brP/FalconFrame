@@ -13,6 +13,12 @@ import { Lifecycle, type CloseOptions } from "./lifecycle";
 import { resolveHTTPSConfig } from "./https";
 import { renderHTML } from "./render";
 import { handleRequest } from "./req";
+import {
+	loadTemplatePack,
+	TemplateRegistry,
+	type TemplatePackInit,
+	type TemplatePackOptions,
+} from "./template-packs";
 import { FFResponse } from "./res";
 import { Router } from "./router";
 import { isEnded } from "./safe";
@@ -42,6 +48,7 @@ export class FalconFrame<Vars extends Record<string, any> = {}> extends Router {
 	opts: FFOpts = {};
 	config: ResolvedConfig;
 	engines: Record<string, EngineCallback> = {};
+	templatePacks = new TemplateRegistry();
 	_debug?: {
 		path: string;
 		pass: string;
@@ -243,6 +250,15 @@ export class FalconFrame<Vars extends Record<string, any> = {}> extends Router {
 		return this;
 	}
 
+	/** Register an npm template pack (or an inline pack) with templates, layouts, and partials. */
+	useTemplatePack(
+		pack: string | TemplatePackInit,
+		opts: TemplatePackOptions = {},
+	) {
+		this.templatePacks.register(loadTemplatePack(pack, opts));
+		return this;
+	}
+
 	/** Build an OpenAPI 3.0.3 document from registered routes and validation schemas. */
 	openapi(opts: OpenApiOptions = {}) {
 		return buildOpenApi(this.middlewares, opts);
@@ -379,6 +395,12 @@ export { createDebug, generateDebugToken } from "./debug";
 export type { DebugOptions } from "./debug";
 export { OfflineEngine } from "./engine";
 export type { OfflineRequest, OfflineResponse } from "./engine";
+export { TemplateRegistry } from "./template-packs";
+export type {
+	TemplatePack,
+	TemplatePackInit,
+	TemplatePackOptions,
+} from "./template-packs";
 export { ErrorHandlers } from "./error-handlers";
 export * as Helpers from "./helpers";
 export { resolveHTTPSConfig } from "./https";

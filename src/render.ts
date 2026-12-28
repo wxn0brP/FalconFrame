@@ -1,19 +1,18 @@
 import fs from "fs";
 import path from "path";
 import FalconFrame from ".";
+import { resolveTemplatePath, type TemplateRegistry } from "./template-packs";
 import { CombinedVars } from "./types";
 
 const VIRTUAL_TEMPLATE_PATH = "<virtual>";
 
-function resolveTemplateFile(templatePath: string, fileName: string) {
-	if (
-		path.isAbsolute(fileName) ||
-		fileName.includes("\\") ||
-		fileName.includes("\0") ||
-		fileName.split("/").some(part => part === "..")
-	)
-		return null;
-	return path.join(path.dirname(templatePath), fileName);
+function resolvePath(data: Record<string, any>, key: string) {
+	let value: any = data;
+	for (const part of key.split(".")) {
+		if (value == null) return undefined;
+		value = value[part];
+	}
+	return value;
 }
 
 export function escapeHtml(value: any) {
@@ -35,6 +34,8 @@ export interface RenderHTMLOptions {
 	FF?: FalconFrame<any>;
 	noLayout?: boolean;
 	FFVar?: CombinedVars<any>;
+	/** Registered npm template packs. Falls back to `FF.templatePacks`. */
+	packs?: TemplateRegistry;
 	/** don't use, used internally */
 	_renderedPaths?: string[];
 	/** don't use, used internally */
@@ -42,10 +43,18 @@ export interface RenderHTMLOptions {
 }
 
 export function renderHTML(options: RenderHTMLOptions) {
-	const templatePath = options.templatePath ?? VIRTUAL_TEMPLATE_PATH;
+	let templatePath = options.templatePath ?? VIRTUAL_TEMPLATE_PATH;
 	try {
 		let data = options.data || {};
 		const { _renderedPaths: renderedPaths = [], FF, noLayout, FFVar } = options;
+		const registry = options.packs ?? (FF as any)?.templatePacks;
+
+		if (registry?.parse(templatePath)) {
+			templatePath =
+				resolveTemplatePath(templatePath, VIRTUAL_TEMPLATE_PATH, registry, {
+					appendExt: ".html",
+				}) ?? templatePath;
+		}
 
 		const realPath = path.resolve(templatePath);
 		if (renderedPaths.includes(realPath))
@@ -65,7 +74,9 @@ export function renderHTML(options: RenderHTMLOptions) {
 		template = template.replace(
 			/<!--\s*data-file\s+([^\s]+)\s*-->/g,
 			(_, fileName) => {
-				const filePath = resolveTemplateFile(templatePath, fileName);
+				const filePath = resolveTemplatePath(fileName, templatePath, registry, {
+					globalFallback: true,
+				});
 				if (!filePath) return "<!-- Invalid data-file path -->";
 				try {
 					const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
@@ -118,6 +129,7 @@ export function renderHTML(options: RenderHTMLOptions) {
 
 		const FFData = FFVar?.["render data"] ?? (FF && FF.getVar("render data"));
 		data = {
+			...(registry?.defaultData || {}),
 			...(FFData || {}),
 			...fileData,
 			...templateData,
@@ -138,6 +150,7 @@ export function renderHTML(options: RenderHTMLOptions) {
 				],
 				FF,
 				FFVar,
+				packs: registry,
 			});
 		}
 		data = {
@@ -171,10 +184,16 @@ export function renderHTML(options: RenderHTMLOptions) {
 						return "<!-- Invalid include data -->";
 					}
 				}
-				const partialPath = path.join(
-					path.dirname(templatePath),
-					partialName + ".html",
+				const partialPath = resolveTemplatePath(
+					partialName,
+					templatePath,
+					registry,
+					{
+						appendExt: ".html",
+						globalFallback: true,
+					},
 				);
+				if (!partialPath) return "<!-- Invalid include path -->";
 				return renderHTML({
 					templatePath: partialPath,
 					_renderedPaths: [
@@ -189,6 +208,7 @@ export function renderHTML(options: RenderHTMLOptions) {
 					},
 					FF,
 					FFVar,
+					packs: registry,
 				});
 			},
 		);
@@ -198,8 +218,13 @@ export function renderHTML(options: RenderHTMLOptions) {
 			/\/\*\s*include\s*(.*?)\s*\*\//g,
 			(_, fileName) => {
 				fileName = fileName.trim();
+				const filePath = resolveTemplatePath(fileName, templatePath, registry, {
+					globalFallback: true,
+					preferCwd: true,
+				});
 				try {
-					return fs.readFileSync(fileName, "utf8");
+					if (!filePath) throw new Error("Invalid path");
+					return fs.readFileSync(filePath, "utf8");
 				} catch (error) {
 					return `/* File not found: ${fileName} */`;
 				}
@@ -238,7 +263,17 @@ export function renderHTML(options: RenderHTMLOptions) {
 				return page;
 
 			let current = page;
-			for (const layoutPath of layouts) {
+			for (const layoutSpec of layouts) {
+				const layoutPath = resolveTemplatePath(
+					layoutSpec,
+					templatePath,
+					registry,
+					{
+						appendExt: ".html",
+						globalFallback: true,
+					},
+				);
+				if (!layoutPath) return "<!-- Invalid layout path -->";
 				current = renderHTML({
 					templatePath: layoutPath,
 					data: {
@@ -253,6 +288,7 @@ export function renderHTML(options: RenderHTMLOptions) {
 					_inheritedBlocks: true,
 					FF,
 					FFVar,
+					packs: registry,
 				});
 			}
 			return current;
@@ -262,15 +298,6 @@ export function renderHTML(options: RenderHTMLOptions) {
 	} catch (error) {
 		return `<-- Template ${templatePath} has errors -->`;
 	}
-}
-
-function resolvePath(data: Record<string, any>, key: string) {
-	let value: any = data;
-	for (const part of key.split(".")) {
-		if (value == null) return undefined;
-		value = value[part];
-	}
-	return value;
 }
 
 export function interpolate(template: string, data: Record<string, any>) {

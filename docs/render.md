@@ -2,6 +2,8 @@
 
 The `renderHTML` function is a template rendering engine that processes HTML templates with data binding, loops, conditionals, partial inclusion, and optional layout wrapping.
 
+Template packs from npm add reusable templates, layouts, partials, and assets. See [template-packs.md](template-packs.md).
+
 ## Quick Reference
 
 | Syntax | Description |
@@ -63,6 +65,7 @@ Precedence, highest first:
 2. Data from the `<!-- data {} -->` comment.
 3. Data from `<!-- data-file -->` directives, in document order.
 4. Global `render data` set on the FalconFrame instance.
+5. Default data contributed by registered template packs, in registration order.
 
 Invalid JSON is replaced with `<!-- Invalid template data -->`.
 
@@ -180,6 +183,8 @@ With `{ username: "JaneDoe" }` in the outer data the partial renders `Welcome, J
 
 Rendered paths are tracked, so a partial that includes itself is replaced with `<!-- Circular dependency detected: ... -->` instead of recursing.
 
+Partial names can also address a registered npm template pack, for example `<!-- include @scope/ff-kit/partials/badge -->` or `<!-- include kit:partials/badge -->`. Pack paths are relative to the pack's `templates` directory. When a pack is registered with `global: true`, local names that do not exist in the current template directory fall back to that pack. See [template-packs.md](template-packs.md).
+
 ## Blocks
 
 `<!-- block name -->...<!-- /block -->` captures markup from a page so a layout can insert it with `<!-- yield name -->`. The definition is removed from the page output.
@@ -235,6 +240,8 @@ body {
 ```
 
 Missing files become `/* File not found: filename */`.
+
+Raw includes also accept a template pack specifier such as `/* include @scope/ff-kit/assets/theme.css */`. For local names, the working directory is checked before the current template directory, preserving the existing path behavior. See [template-packs.md](template-packs.md).
 
 ## Layouts
 
@@ -297,6 +304,7 @@ Markers inside layout templates are not re-evaluated and stay in the output. The
 
 | Case | Output |
 |------|--------|
+| Invalid or escaping partial/data-file/layout path | `<!-- Invalid include path -->` / `<!-- Invalid data-file path -->` / `<!-- Invalid layout path -->` |
 | Missing partial | `<!-- Template not found: path -->` |
 | Circular partial | `<!-- Circular dependency detected: ... -->` |
 | Missing raw file | `/* File not found: path */` |

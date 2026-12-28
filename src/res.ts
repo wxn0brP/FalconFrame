@@ -3,6 +3,7 @@ import path from "path";
 import FalconFrame from ".";
 import { getContentType } from "./encoding";
 import { ensureLeadingDot, streamFile } from "./helpers";
+import { isPackSpecifier, resolveTemplatePath } from "./template-packs";
 import { CookieOptions, RenderOptions } from "./types";
 
 export class FFResponse extends http.ServerResponse {
@@ -145,11 +146,22 @@ export class FFResponse extends http.ServerResponse {
 			return this;
 		}
 
-		const fullPath = path.resolve(viewsDir, filePath);
+		const fromPack = isPackSpecifier(view);
+		const fullPath = fromPack
+			? resolveTemplatePath(view, ".", ff.templatePacks, {
+					appendExt: opts.notAppendExt ? "" : engineName,
+				})
+			: path.resolve(viewsDir, filePath);
+
+		if (fromPack && !fullPath) {
+			ff.logger.error(`Template pack not found for view: ${view}`);
+			this.status(500).end("Server Error: Template pack not found.");
+			return this;
+		}
 
 		try {
 			engine(
-				fullPath,
+				fullPath!,
 				data,
 				(err, str) => {
 					if (err) {

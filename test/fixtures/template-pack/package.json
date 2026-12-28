@@ -1,0 +1,14 @@
+{
+	"name": "@scope/ff-kit",
+	"version": "1.0.0",
+	"falcon-frame": {
+		"templates": "templates",
+		"data": {
+			"site": "Kit Site"
+		},
+		"aliases": [
+			"kit"
+		],
+		"global": true
+	}
+}
