@@ -78,7 +78,7 @@ describe("pack templates and partials", () => {
 		expect(html).toContain("<header>Kit Site</header>");
 		expect(html).toContain('<span class="badge">WELCOME</span>');
 		expect(html).toContain("<h1>hello - From pack data file</h1>");
-		expect(html).toContain("body { color: red; }");
+		expect(html).toContain("body {\n\tcolor: red;\n}");
 		expect(html).toContain("<!doctype html>");
 	});
 
