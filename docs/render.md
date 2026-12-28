@@ -16,6 +16,7 @@ Template packs from npm add reusable templates, layouts, partials, and assets. S
 | `<!-- range 3 -->...<!-- /range -->` | Repeats the block for `i` from `0` to `2` |
 | `<!-- include name -->` | Renders a partial |
 | `<!-- block name -->...<!-- /block -->` | Defines an HTML snippet for layouts |
+| `<!-- block name yield -->...<!-- /block -->` | Defines a block and inserts it in place |
 | `<!-- yield name -->` | Inserts a block in a layout |
 | `/* include file.css */` | Inserts a raw file |
 | `<!-- data { "key": "value" } -->` | Sets template-local data |
@@ -216,6 +217,8 @@ Partial names can also address a registered npm template pack, for example `<!--
 `pl.html` gets Polish headers, `en.html` gets English ones. The markup stays in the page file, where HTML tools can see it, instead of living in a data variable.
 
 A block is rendered with the page data first, so `{{ }}`, `if`, `each` and `include` work inside it. Layouts are not applied to a block.
+
+Adding `yield` after the block name is shorthand for defining the block and inserting it right after the definition: `<!-- block nav yield -->...<!-- /block -->` is equivalent to `<!-- block nav -->...<!-- /block --><!-- yield nav -->`. The markup stays in the page output and is also available to layouts with `<!-- yield nav -->`.
 
 Define blocks in the page, outside loops and conditionals: extraction runs before those directives. A block inside a block becomes `<!-- Nested block not supported: name -->`. An unknown yield becomes `<!-- Block not found: name -->`.
 

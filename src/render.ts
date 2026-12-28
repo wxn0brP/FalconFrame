@@ -101,14 +101,15 @@ export function renderHTML(options: RenderHTMLOptions) {
 		);
 
 		// Blocks are HTML snippets for layouts, e.g. <!-- block headers -->
+		// The `yield` flag also renders the block in place, e.g. <!-- block nav yield -->
 		const rawBlocks: Record<string, string> = {};
 		template = template.replace(
-			/<!--\s*block\s+([\w-]+)\s*-->([\s\S]*?)<!--\s*\/block\s*-->/g,
-			(match, name, body) => {
+			/<!--\s*block\s+([\w-]+)(?:\s+(yield))?\s*-->([\s\S]*?)<!--\s*\/block\s*-->/g,
+			(match, name, yieldFlag, body) => {
 				if (/<!--\s*block\s+/.test(body))
 					return `<!-- Nested block not supported: ${name} -->${match}`;
 				rawBlocks[name] = body;
-				return "";
+				return yieldFlag ? `<!-- yield ${name} -->` : "";
 			},
 		);
 
