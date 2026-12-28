@@ -4,7 +4,6 @@
 		"target": "es2022",
 		"moduleResolution": "bundler",
 		"paths": {},
-		"esModuleInterop": true,
 		"skipLibCheck": true,
 		"outDir": "./dist",
 		"declaration": true,
