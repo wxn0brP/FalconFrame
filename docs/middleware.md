@@ -12,7 +12,7 @@ app.use("/api", handler); // matches every path under /api
 app.get("/users/:id", handler); // exact route with params
 ```
 
-`app.use()` accepts a plain handler, a `Router` instance or a plugin object exposing `getRouteHandler()`. Handlers registered on a route with `app.get(path, a, b, handler)` run in order: `a` and `b` are registered as path middleware, the last one is the route handler.
+`app.use()` accepts a plain handler, a `Router` instance or a plugin object exposing `getRouteHandler()`. Handlers registered on a route with `app.get(path, a, b, handler)` run in order: `a` and `b` are registered as path middleware with the route's method and exact path, the last one is the route handler.
 
 ## Matching
 

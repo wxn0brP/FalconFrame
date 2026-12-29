@@ -15,7 +15,7 @@ Routes are middleware registered for a specific method and path.
 | `app.patch` | `patch(path, ...handlers)` |
 | `app.all` | `all(path, ...handlers)` |
 
-All handlers except the last one are registered as path middleware, so they run before the final handler and can short-circuit the response:
+All handlers except the last one are registered as path middleware, so they run before the final handler and can short-circuit the response. They inherit the route's method and match only that exact path, unlike `app.use()` middlewares:
 
 ```typescript
 app.get("/admin", requireAuth, (req, res) => {

@@ -25,7 +25,14 @@ export class Router {
 	addRoute(method: Method, path: string, ...handlers: RouteHandler[]) {
 		const handler = handlers.pop();
 		const validation = collectValidationMeta(handlers);
-		handlers.forEach(middleware => this.use(path, middleware));
+		handlers.forEach(middleware =>
+			this.middlewares.push({
+				path,
+				method,
+				middleware,
+				route: true,
+			}),
+		);
 		const entry: Middleware = {
 			path,
 			middleware: handler,

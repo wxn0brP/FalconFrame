@@ -255,7 +255,7 @@ export function buildOpenApi(
 				continue;
 			}
 
-			if (middleware.use || !middleware.method) continue;
+			if (middleware.use || middleware.route || !middleware.method) continue;
 			const method = middleware.method.toLowerCase();
 			if (method === "all") continue;
 
@@ -379,6 +379,7 @@ export function setRouteMeta(
 			if (middleware.router && visit(middleware.router, fullPath)) return true;
 			if (
 				!middleware.use &&
+				!middleware.route &&
 				middleware.method === targetMethod &&
 				fullPath === targetPath
 			) {

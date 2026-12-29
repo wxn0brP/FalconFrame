@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { FalconFrame, OfflineEngine } from "../src";
-import { validateBody } from "../src/valid";
+import { validateBody, validateQuery } from "../src/valid";
 
 let engine: OfflineEngine;
 
@@ -145,5 +145,99 @@ describe("OfflineEngine", () => {
 		expect(res.body).toEqual({
 			id: "7",
 		});
+	});
+});
+
+describe("route-level middleware", () => {
+	test("scopes leading handlers to the route method and exact path", async () => {
+		const app = new FalconFrame({
+			loggerOpts: {
+				transports: [],
+			},
+		});
+		const calls: string[] = [];
+
+		app.get(
+			"/search",
+			validateQuery({
+				q: "required|string",
+			}),
+			(_req, _res, next) => {
+				calls.push("middleware");
+				return next();
+			},
+			req => ({
+				q: req.query.q,
+			}),
+		);
+		app.post("/search", () => "posted");
+
+		const local = new OfflineEngine(app);
+
+		expect(
+			await local.handle({
+				url: "/search?q=ok",
+			}),
+		).toMatchObject({
+			status: 200,
+			body: {
+				q: "ok",
+			},
+		});
+		expect(calls).toEqual([
+			"middleware",
+		]);
+
+		expect(
+			await local.handle({
+				url: "/search",
+			}),
+		).toMatchObject({
+			status: 400,
+		});
+		expect(calls).toEqual([
+			"middleware",
+		]);
+
+		calls.length = 0;
+
+		expect(
+			await local.handle({
+				url: "/search",
+				method: "POST",
+			}),
+		).toMatchObject({
+			status: 200,
+			body: "posted",
+		});
+		expect(calls).toEqual([]);
+
+		expect(
+			(
+				await local.handle({
+					url: "/search/extra?q=ok",
+				})
+			).status,
+		).toBe(404);
+		expect(
+			(
+				await local.handle({
+					url: "/search/extra?q=ok",
+					method: "POST",
+				})
+			).status,
+		).toBe(404);
+		expect(calls).toEqual([]);
+
+		expect(app.openapi().paths["/search"].get.parameters).toEqual([
+			{
+				name: "q",
+				in: "query",
+				required: true,
+				schema: {
+					type: "string",
+				},
+			},
+		]);
 	});
 });

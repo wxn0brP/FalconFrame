@@ -31,10 +31,11 @@ describe("Router", () => {
 		expect(router.middlewares).toHaveLength(2);
 		expect(router.middlewares[0]).toMatchObject({
 			path: "/route",
-			method: "all",
+			method: "get",
 			middleware: first,
-			use: true,
+			route: true,
 		});
+		expect(router.middlewares[0].use).toBeUndefined();
 		expect(router.middlewares[1]).toMatchObject({
 			path: "/route",
 			method: "get",

@@ -130,6 +130,7 @@ export interface Middleware {
 	method: Method;
 	middleware: RouteHandler;
 	use?: true;
+	route?: true;
 	router?: Middleware[];
 	customParser?: true;
 	api?: true;
