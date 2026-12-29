@@ -2,7 +2,7 @@
 
 | Variable | Purpose | Usage |
 |----------|---------|-------|
-| `layout` | Specifies the layout template or an array of layouts to wrap around content | Used by the template engine when rendering views; when present, the template is rendered inside the layout with the content passed as the `body` variable. An array is applied from the innermost wrapper to the full document |
+| `layout` | Specifies the layout template or an array of layouts to wrap around content | Used by the template engine when rendering views; when present, the template is rendered inside the layout with the content passed as the `body` variable. An array is applied from the innermost wrapper to the full document. Can be overridden per render with the `layout` option of `res.render` or `renderHTML` |
 | `view engine` | Specifies the default template engine extension | Used by the response `render` method to determine which template engine to use when no extension is specified |
 | `views` | Specifies the directory for view templates | Used by the response `render` method to locate view files; defaults to current directory if not set |
 | `render data` | Provides default data for all rendered templates | Used by the render function to merge with template-specific data; values in render-specific data override values in render data |

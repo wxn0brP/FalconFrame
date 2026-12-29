@@ -224,6 +224,8 @@ Define blocks in the page, outside loops and conditionals: extraction runs befor
 
 A page block overrides a same-named `_blocks` entry from `render data`. Blocks defined in a layout or partial do not override the page's.
 
+Blocks and data flow outward through a layout chain: a block or `<!-- data {} -->` / `<!-- data-file -->` value defined in an inner layout is available to the layouts wrapping it. Priority is page > `blocks` option > inner layout > outer layout, so a layout can provide defaults and a page can override them. Blocks defined in a partial stay local to that partial.
+
 ## Raw Files
 
 `/* include filename */` inserts a file verbatim. The path is relative to the project root. The content is not processed for interpolation, partials or layouts.
@@ -270,7 +272,9 @@ A template can choose its own layouts with `<!-- layout path -->`. The path is r
 
 Inline layouts override the global `layout` variable. A bare `<!-- layout -->` stays a no-op marker and does not override anything.
 
-Each layout receives the page content, or the result of the previous layout, as `body`. Data defined by `<!-- data {} -->` inside a layout is local to that layout.
+A layout template can also declare its own parent layouts with `<!-- layout path -->`. That lets a shared layout compose another shared layout without repeating the chain on every page; circular chains are reported as `<!-- Circular dependency detected: ... -->`.
+
+Each layout receives the page content, or the result of the previous layout, as `body`. Data defined by `<!-- data {} -->` inside a layout is local to that layout and the layouts wrapping it.
 
 ```html
 <!-- layouts/main.html -->
@@ -301,7 +305,38 @@ Rules, checked once against the page before any layout is applied:
 - A template without HTML structure still gets the layout unless it has `<!-- force-no-layout -->`.
 - Both marker comments are removed from the output.
 
-Markers inside layout templates are not re-evaluated and stay in the output. The same layout path may appear more than once in the array or in the inline chain, which applies it twice.
+Markers inside layout templates are not re-evaluated, except `<!-- layout path -->`, which declares a parent layout; other markers stay in the output. The same layout path may appear more than once in the array or in the inline chain, which applies it twice.
+
+## Composition options
+
+The same options are accepted by `renderHTML()`, as the third argument of `res.render(view, data, opts)`, and in `renderOptions` of `app.static()` (either one object for all pages, or a map keyed by page path without `.html` with `"*"` as default):
+
+| Option | Description |
+|--------|-------------|
+| `layout` | One layout or an array of layouts for this render, overriding `setVar("layout", ...)`; inline `<!-- layout ... -->` in the page still wins |
+| `blocks` | HTML snippets available to `<!-- yield name -->` in the page and all layouts; the page's own `<!-- block -->` definitions win |
+| `includes` | Maps `<!-- include name -->` to a partial path or pack specifier, inherited by nested renders |
+| `forceLayout` | Applies layouts even when the template has `<html>` or `<body>` |
+| `forceNoLayout` | Skips layouts even when the template has no HTML structure |
+
+```javascript
+app.get("/", (req, res) =>
+  res.render("pages/home", { title: "Start" }, {
+    layout: ["grid:layouts/section", "grid:layouts/main"],
+    blocks: { nav: '<article><h2>Menu</h2></article>' },
+    includes: { header: "grid:partials/header" },
+  }),
+);
+```
+
+```javascript
+app.static("public", {
+  renderOptions: {
+    "*": { layout: "grid:layouts/main" },
+    "bloki": { blocks: { nav: "<article>Custom menu</article>" } },
+  },
+});
+```
 
 ## Errors
 

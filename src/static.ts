@@ -6,12 +6,34 @@ import { getContentType } from "./encoding";
 import { FFResponse } from "./res";
 import {
 	FFRequest,
+	PageCompositionOptions,
 	RouteHandler,
 	StaticFileOptions,
 	StaticServeOptions,
 } from "./types";
 
 const WELL_KNOWN = ".well-known";
+const COMPOSITION_KEYS = [
+	"layout",
+	"blocks",
+	"includes",
+	"forceLayout",
+	"forceNoLayout",
+];
+
+function pageRenderOptions(
+	opts: StaticServeOptions["renderOptions"],
+	relativePath: string,
+): PageCompositionOptions | undefined {
+	if (!opts) return undefined;
+	if (COMPOSITION_KEYS.some(key => key in opts))
+		return opts as PageCompositionOptions;
+	const byPage = opts as Record<string, PageCompositionOptions>;
+	return {
+		...byPage["*"],
+		...byPage[relativePath],
+	};
+}
 
 function normalizeMount(apiPath: string) {
 	const trimmed = apiPath.replace(/\/+$/, "");
@@ -144,6 +166,7 @@ export function handleStaticFiles(
 					.replace(/\.html$/, "");
 				res.render(filePath, opts.renderData?.[relativePath] || {}, {
 					notUseViews: true,
+					...pageRenderOptions(opts.renderOptions, relativePath),
 				});
 				return true;
 			}

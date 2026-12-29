@@ -2,9 +2,14 @@ import fs from "fs";
 import path from "path";
 import FalconFrame from ".";
 import { resolveTemplatePath, type TemplateRegistry } from "./template-packs";
-import { CombinedVars } from "./types";
+import { CombinedVars, PageCompositionOptions } from "./types";
 
 const VIRTUAL_TEMPLATE_PATH = "<virtual>";
+
+interface RenderScope {
+	data: Record<string, any>;
+	blocks: Record<string, string>;
+}
 
 function resolvePath(data: Record<string, any>, key: string) {
 	let value: any = data;
@@ -25,7 +30,7 @@ export function escapeHtml(value: any) {
 		.replaceAll("'", "&#39;");
 }
 
-export interface RenderHTMLOptions {
+export interface RenderHTMLOptions extends PageCompositionOptions {
 	/** Defaults to `<virtual>` when only `templateContent` is given. Partials then resolve from the working directory. */
 	templatePath?: string;
 	/** Render this string instead of reading the file. */
@@ -40,14 +45,23 @@ export interface RenderHTMLOptions {
 	_renderedPaths?: string[];
 	/** don't use, used internally */
 	_inheritedBlocks?: boolean;
+	/** don't use, used internally */
+	_scope?: RenderScope;
 }
 
 export function renderHTML(options: RenderHTMLOptions) {
 	let templatePath = options.templatePath ?? VIRTUAL_TEMPLATE_PATH;
 	try {
 		let data = options.data || {};
-		const { _renderedPaths: renderedPaths = [], FF, noLayout, FFVar } = options;
+		const {
+			_renderedPaths: renderedPaths = [],
+			_inheritedBlocks: inheritedBlocks = false,
+			FF,
+			noLayout,
+			FFVar,
+		} = options;
 		const registry = options.packs ?? (FF as any)?.templatePacks;
+		const includes = options.includes ?? {};
 
 		if (registry?.parse(templatePath)) {
 			templatePath =
@@ -129,11 +143,19 @@ export function renderHTML(options: RenderHTMLOptions) {
 		}
 
 		const FFData = FFVar?.["render data"] ?? (FF && FF.getVar("render data"));
+		const scope: RenderScope = options._scope ?? {
+			data: {},
+			blocks: {
+				...(data._blocks ?? {}),
+				...(options.blocks ?? {}),
+			},
+		};
 		data = {
 			...(registry?.defaultData || {}),
 			...(FFData || {}),
 			...fileData,
 			...templateData,
+			...scope.data,
 			...data,
 		};
 
@@ -144,27 +166,40 @@ export function renderHTML(options: RenderHTMLOptions) {
 				templatePath: path.join(path.dirname(realPath), `<block-${name}>`),
 				data,
 				noLayout: true,
-				_inheritedBlocks: options._inheritedBlocks,
+				_inheritedBlocks: inheritedBlocks,
+				_scope: {
+					data: {
+						...scope.data,
+					},
+					blocks: {
+						...scope.blocks,
+					},
+				},
 				_renderedPaths: [
 					...renderedPaths,
 					realPath,
 				],
 				FF,
 				FFVar,
+				includes,
 				packs: registry,
 			});
 		}
+		const mergedBlocks = inheritedBlocks
+			? {
+					...renderedBlocks,
+					...scope.blocks,
+				}
+			: {
+					...scope.blocks,
+					...renderedBlocks,
+				};
+		Object.assign(scope.blocks, mergedBlocks);
 		data = {
 			...data,
-			_blocks: options._inheritedBlocks
-				? {
-						...renderedBlocks,
-						...(data._blocks ?? {}),
-					}
-				: {
-						...(data._blocks ?? {}),
-						...renderedBlocks,
-					},
+			_blocks: {
+				...mergedBlocks,
+			},
 		};
 
 		// Preliminary loop rendering
@@ -186,7 +221,7 @@ export function renderHTML(options: RenderHTMLOptions) {
 					}
 				}
 				const partialPath = resolveTemplatePath(
-					partialName,
+					includes[partialName] ?? partialName,
 					templatePath,
 					registry,
 					{
@@ -202,13 +237,22 @@ export function renderHTML(options: RenderHTMLOptions) {
 						realPath,
 					],
 					noLayout: true,
-					_inheritedBlocks: options._inheritedBlocks,
+					_inheritedBlocks: inheritedBlocks,
+					_scope: {
+						data: {
+							...scope.data,
+						},
+						blocks: {
+							...scope.blocks,
+						},
+					},
 					data: {
 						...data,
 						...includeData,
 					},
 					FF,
 					FFVar,
+					includes,
 					packs: registry,
 				});
 			},
@@ -240,9 +284,16 @@ export function renderHTML(options: RenderHTMLOptions) {
 				: String(block);
 		});
 
+		// Share this template's data with outer layouts in the chain
+		Object.assign(scope.data, data);
+		delete scope.data.body;
+		delete scope.data._blocks;
+
 		// The skip decision belongs to the page, not to each layout in the chain
 		const globalLayout = FFVar?.layout ?? (FF && FF.getVar("layout"));
-		const layoutValue = inlineLayouts.length ? inlineLayouts : globalLayout;
+		const layoutValue = inlineLayouts.length
+			? inlineLayouts
+			: (options.layout ?? globalLayout);
 		if (!noLayout && layoutValue) {
 			const layouts = Array.isArray(layoutValue)
 				? layoutValue
@@ -250,8 +301,10 @@ export function renderHTML(options: RenderHTMLOptions) {
 						layoutValue,
 					];
 			const hasHtmlStructure = /<\s*html|<\s*body/i.test(template);
-			const forceLayout = /<!--\s*force-layout\s*-->/.test(template);
-			const forceNoLayout = /<!--\s*force-no-layout\s*-->/.test(template);
+			const forceLayout =
+				options.forceLayout || /<!--\s*force-layout\s*-->/.test(template);
+			const forceNoLayout =
+				options.forceNoLayout || /<!--\s*force-no-layout\s*-->/.test(template);
 			const page = template.replace(
 				/<!--\s*layout\s*-->|<!--\s*force-layout\s*-->|<!--\s*force-no-layout\s*-->/g,
 				"",
@@ -278,15 +331,18 @@ export function renderHTML(options: RenderHTMLOptions) {
 				current = renderHTML({
 					templatePath: layoutPath,
 					data: {
-						...data,
+						...scope.data,
 						body: current,
 					},
 					_renderedPaths: [
 						...renderedPaths,
 						realPath,
 					],
-					noLayout: true,
 					_inheritedBlocks: true,
+					_scope: scope,
+					layout: [],
+					forceLayout: true,
+					includes,
 					FF,
 					FFVar,
 					packs: registry,

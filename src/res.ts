@@ -173,6 +173,7 @@ export class FFResponse extends http.ServerResponse {
 					}
 				},
 				opts.notShareFF ? undefined : this.FF,
+				opts,
 			);
 		} catch (err) {
 			ff.logger.error(`Unhandled error in template engine: ${err}`);

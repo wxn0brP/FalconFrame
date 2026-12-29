@@ -210,6 +210,10 @@ export interface StaticServeOptions {
 	utf8?: boolean;
 	render?: boolean;
 	renderData?: Record<string, Record<string, any>>;
+	/** Composition options for rendered HTML pages, or a map keyed by page path without `.html` (`"*"` as default). */
+	renderOptions?:
+		| PageCompositionOptions
+		| Record<string, PageCompositionOptions>;
 	etag?: boolean;
 	errorIfDirNotFound?: boolean;
 	notRenderHtml?: boolean;
@@ -230,9 +234,22 @@ export type EngineCallback = (
 	data: any,
 	callback: (e: any, rendered?: string) => void,
 	FF?: FalconFrame,
+	opts?: RenderOptions,
 ) => void;
 
-export interface RenderOptions {
+/** Composition options accepted by `renderHTML`, `res.render` and `app.static`. */
+export interface PageCompositionOptions {
+	/** One layout, or several applied from innermost to full document. */
+	layout?: LayoutChain;
+	/** HTML snippets available to `<!-- yield name -->`, overridden by blocks defined in the template. */
+	blocks?: Record<string, string>;
+	/** Named partials resolved by `<!-- include name -->`, inherited by nested renders. */
+	includes?: Record<string, string>;
+	forceLayout?: boolean;
+	forceNoLayout?: boolean;
+}
+
+export interface RenderOptions extends PageCompositionOptions {
 	notUseViews?: boolean;
 	contentType?: string;
 	baseDir?: string;

@@ -291,3 +291,83 @@ describe("resolution and registration", () => {
 		}
 	});
 });
+
+describe("page composition", () => {
+	test("13. passes layout, blocks and includes through res.render and app.static", async () => {
+		const kitDir = path.join(tmpDir, "compose-kit");
+		const tpl = path.join(kitDir, "templates");
+		fs.mkdirSync(path.join(tpl, "layouts"), {
+			recursive: true,
+		});
+		fs.mkdirSync(path.join(tpl, "partials"), {
+			recursive: true,
+		});
+		fs.writeFileSync(
+			path.join(tpl, "layouts/base.html"),
+			"<header><!-- yield nav --></header><aside><!-- include menu --></aside><main>{{ body }}</main>",
+		);
+		fs.writeFileSync(
+			path.join(tpl, "partials/menu.html"),
+			"<nav>{{ label }}</nav>",
+		);
+
+		const pagesDir = path.join(tmpDir, "compose-pages");
+		fs.mkdirSync(pagesDir, {
+			recursive: true,
+		});
+		fs.writeFileSync(path.join(pagesDir, "page.html"), "<p>Treść</p>");
+
+		const local = createApp();
+		local.useTemplatePack({
+			name: "@scope/compose",
+			dir: kitDir,
+			aliases: [
+				"ck",
+			],
+		});
+		local.get("/render", (req, res) =>
+			res.render(
+				path.join(pagesDir, "page.html"),
+				{
+					label: "Menu",
+				},
+				{
+					layout: "ck:layouts/base",
+					blocks: {
+						nav: "<a>from route</a>",
+					},
+					includes: {
+						menu: "ck:partials/menu",
+					},
+				},
+			),
+		);
+		local.static("/static", pagesDir, {
+			renderOptions: {
+				"*": {
+					layout: "ck:layouts/base",
+					blocks: {
+						nav: "<a>from static</a>",
+					},
+					includes: {
+						menu: "ck:partials/menu",
+					},
+				},
+			},
+		});
+
+		const composeServer = await startServer(local);
+		try {
+			expect(await (await fetch(composeServer.url("/render"))).text()).toBe(
+				"<header><a>from route</a></header><aside><nav>Menu</nav></aside><main><p>Treść</p></main>",
+			);
+			expect(
+				await (await fetch(composeServer.url("/static/page"))).text(),
+			).toBe(
+				"<header><a>from static</a></header><aside><nav></nav></aside><main><p>Treść</p></main>",
+			);
+		} finally {
+			await composeServer.close();
+		}
+	});
+});

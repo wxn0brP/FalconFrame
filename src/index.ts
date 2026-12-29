@@ -127,12 +127,17 @@ export class FalconFrame<Vars extends Record<string, any> = {}> extends Router {
 			this.addBodyParser(ct, fn);
 		}
 
-		this.engine(".html", (path, data, callback, FF) => {
+		this.engine(".html", (path, data, callback, FF, opts) => {
 			try {
 				const content = renderHTML({
 					templatePath: path,
 					data,
 					FF,
+					layout: opts?.layout,
+					blocks: opts?.blocks,
+					includes: opts?.includes,
+					forceLayout: opts?.forceLayout,
+					forceNoLayout: opts?.forceNoLayout,
 				});
 				callback(null, content);
 			} catch (e) {

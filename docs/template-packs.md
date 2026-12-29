@@ -99,6 +99,8 @@ Highest first:
 
 `renderHTML` gains a `packs` option accepting a `TemplateRegistry`. When `FF` is given and `packs` is omitted, `FF.templatePacks` is used automatically. All recursive renders (partials, blocks, layouts) inherit the registry, which also keeps circular-dependency detection working when the same file is reached through an alias and through its full package name.
 
+Pack layouts can be chained, and a layout inside a pack can declare its own parent layout with `<!-- layout ... -->`. Blocks and `<!-- data {} -->` / `<!-- data-file -->` values defined in an inner layout flow to the outer layouts in the chain, with the page taking priority. Supply `layout`, `blocks` and `includes` per render through `res.render(view, data, opts)` or `renderHTML(options)`, or set defaults for statically served pages through `app.static(dir, { renderOptions })`; see [render.md](render.md#composition-options).
+
 ## Errors
 
 | Case | Output |
