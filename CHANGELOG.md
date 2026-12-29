@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [0.9.17](https://github.com/wxn0brP/FalconFrame/compare/v0.9.16...v0.9.17) (2026-12-29)
+
+
+### Features
+
+* block yield ([36fbb24](https://github.com/wxn0brP/FalconFrame/commit/36fbb24991ccc2765fb4680ab0fedab6ca2db37f))
+* kit ([7a21784](https://github.com/wxn0brP/FalconFrame/commit/7a217846207b2fc2b1331e7939fee706268f2adb))
+* rebuild blocks & layout scope ([66e5a15](https://github.com/wxn0brP/FalconFrame/commit/66e5a15fcb1120f4e0fbbf11baf3f09d502080d6))
+
+
+### Bug Fixes
+
+* scope route middlewares to route method ([878d6fa](https://github.com/wxn0brP/FalconFrame/commit/878d6fa5f8b4954cf3f19132ca27797fbd7bf8a8))
+
 ### [0.9.16](https://github.com/wxn0brP/FalconFrame/compare/v0.9.15...v0.9.16) (2026-12-24)
 
 
